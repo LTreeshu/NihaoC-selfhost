@@ -568,6 +568,42 @@ func code_of(i i32) i32 {
     if txt_eq(i, "Byte") == 1 { return 5 }
     id i32 = agg_find(i)
     if id >= 0 { return 20 + id }
+    al i32 = alias_resolve(i)
+    if al > 0 { return al }
+    return 0
+}
+
+/* alias X = T 的通用解析：扫描令牌流找到 `alias <i> = T`，返回 T 的类型码（递归解析链式别名）。
+ * 用令牌扫描而非新增全局表——规避 ncc 对编译器源码全局变量数量的硬上限，且对定义顺序鲁棒。
+ * 与 code_of 互递归（NihaoC 支持互递归）。 */
+func alias_resolve(i i32) i32 {
+    if tk_kind(i) != 1 { return 0 }
+    j i32 = 0
+    while j < gntk {
+        if tk_kind(j) == 1 {
+            if txt_eq(j, "alias") == 1 {
+                if j + 1 < gntk {
+                    if tok_eq(j + 1, i) == 1 {
+                        k i32 = j + 2
+                        while k < gntk {
+                            if tk_kind(k) == 6 {
+                                if txt_eq(k, "=") == 1 { break }
+                            }
+                            if tk_kind(k) == 1 {
+                                if txt_eq(k, ";") == 1 { break }
+                            }
+                            k = k + 1
+                        }
+                        if k + 1 < gntk {
+                            tc i32 = code_of(k + 1)
+                            return tc
+                        }
+                    }
+                }
+            }
+        }
+        j = j + 1
+    }
     return 0
 }
 

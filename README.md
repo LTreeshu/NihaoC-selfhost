@@ -136,14 +136,14 @@ SELFHOST OK
 ```
 $ ./selftest.sh            # 用 boot2
 $ ./selftest.sh ./boot3.exe  # 用自举产物
-自举回归（boot2.exe）：OK 11 / FAIL 0 / SKIP 0
+自举回归（boot2.exe）：OK 12 / FAIL 0 / SKIP 0
 ```
 
-当前 11 份：`array_param`、`struct_value_return`、`struct_array_param`、`free_heap`、
-`agg_array_member`、`brace_newline`、`u64_type`、`flow_transfer`、`flow_rebind`，
-以及本轮新增的 `flow_return_recv`（flow 返回值由调用方接管并退出释放，双释放即崩）、
-`flow_early_return`（提前 return 生成退出释放，每条运行路径恰释放一次）。
-在 ncc v0.2.3 下，boot2 / boot3 / boot4 三个编译器均 `OK 11 / FAIL 0`。其中 `array_param` 等曾暴露真实缺陷——
+当前 12 份：`array_param`、`struct_value_return`、`struct_array_param`、`free_heap`、
+`agg_array_member`、`brace_newline`、`u64_type`、`flow_transfer`、`flow_rebind`、
+`flow_return_recv`、`flow_early_return`，以及本轮新增的 `alias_type`（通用类型别名：
+标量/结构体/链式/`sizeof`/结构体数组，此前仅硬编码 `Byte`）。
+在 ncc v0.2.3 下，boot2 / boot3 / boot4 三个编译器均 `OK 12 / FAIL 0`。其中 `array_param` 等曾暴露真实缺陷——
 `emit_protos()` 生成原型时丢掉数组后缀，定义处是 `int32_t a[]`、原型是 `int32_t`，
 tcc 报 `incompatible types for redefinition`，且**编译器本身不报错**（静默产出不可编译的 C）。
 修法是原型侧把 `pd > 0` 的类型衰减成 `T*`。
@@ -299,3 +299,22 @@ N0 是 NihaoC 的极小子集（`func` / 声明 / 赋值 / `if-else` / `while` /
     **ASan 0 内存错误**。回归：`tests/flow_return_recv.nc`、`tests/flow_early_return.nc`。
   - 剩余已知边界：多变量声明初值不登记；if/else 汇合点的路径合并释放仍偏保守
     （某路径释放过的符号在另一路径出口按未释放处理 → 至多泄漏、绝不双释放）。
+
+- **2026-11-29 · 实现通用类型别名（BNF §2.2/§3/§4）**：此前 boot2 仅硬编码 `Byte→u8` 一个特例，
+  `alias X = T` 只在 `emit_typedefs` 发一条 C `typedef`，**boot2 自身不认识 X 是类型** →
+  `x X = 7`、`sizeof(X)`、`X` 形参/字段/数组一律崩（且 ncc 也拒绝这些写法，属 boot2 可领先的 BNF 项）。
+  实现：`code_of` 兜底前调用新增的 `alias_resolve(i)`——扫描令牌流找 `alias <i> = T`，返回 T 的类型码
+  （目标可为基元/聚合/另一别名，与 `code_of` 互递归解析链式别名）。用令牌扫描而非新增全局表，
+  规避 ncc 编译器源码全局数量硬上限，且对定义顺序鲁棒。
+  验证：pos 73 / err 36 / selftest **12**（boot2/3/4 全 12/0）/ **FIXPOINT OK** / **ASan 0**。
+  回归：`tests/alias_type.nc`（标量/结构体/链式/`sizeof`/结构体数组）。boot2 在别名可用性上已超出 ncc。
+
+### 待补齐语法能力（2026-11-29 差分审计，ncc 为参照）
+
+| 类别 | 项 | 状态 |
+|---|---|---|
+| **boot2 独有缺口** | `link "lib"` 链接指令透传（ncc 进链接命令行，boot2 静默丢弃） | 唯一干净的 boot2-only 缺口，待补 |
+| **BNF 有、ncc 也拒**（boot2 可领先） | ~~通用类型别名~~（本轮已补）、函数指针作形参/返回、C 风格声明 `x,y:i32`、显式原型 `;`、`linkas`、函数指针数组、`align` 块 | 按需推进 |
+| **2.0 预留（非本轮）** | struct/ADT 解构模式、动态数组自动增长、`::` 作用域、fx 定点小数点、运行时 `(ptr,len)` 切片 | 设计书明确留 2.0 |
+
+> 注：ncc 的 pos/err 语料已被 boot2 全覆盖（73/36）；上表是超出语料、需专项用例驱动的 BNF 完整度推进。
