@@ -30,7 +30,11 @@ NihaoC-selfhost/
 ├── boot1/boot.nc      Stage 1：N0 子集 → C（约 380 行）
 ├── boot2/boot.nc      Stage 2：NihaoC 语法 → C（token 化 + 直接出码，约 1900 行）
 ├── samples/*.n0       N0 样例 + *.expected
-└── probes/*.nc        能力探针（每条对应一处实测边界）
+├── probes/*.nc        能力探针（每条对应一处实测边界）
+└── docs/              selfhost 方言自己的语法文档（独立于上游 NihaoC/docs 演进）
+    ├── README.md      独立演进说明 + 差异登记约定
+    ├── BNF.md         selfhost 方言 BNF 产生式（含与上游差异摘要）
+    └── GRAMMAR.md     语法设计说明（当前实现全景 + 待补齐 + 改进建议）
 ```
 
 ## 怎么跑
@@ -79,7 +83,7 @@ export NCC=../NihaoC/ncc/build/ncc.exe    # 可覆盖
 err 用例：OK 36 / FAIL 0
 ```
 
-覆盖的诊断族：`?=`/`?.` 已移除、`linkas` 未实现、`[[未知属性]]`、cooking 非法项、
+覆盖的诊断族：`?=`/`?.` 已移除、`linkas` 已从本方言移除、`[[未知属性]]`、cooking 非法项、
 `is` 畸形/悬空/空区间/循环外、`const` 重绑定与自有存储写入、泛型 `void` 指针的
 下标/成员访问、`.(void)`、越界读（`malloc` 尺寸 vs 显式读宽）、`len` 长度不可知、
 字符串/定长数组容量（单变量、多变量、切片三路）、聚合默认值展开上限，以及
@@ -314,7 +318,7 @@ N0 是 NihaoC 的极小子集（`func` / 声明 / 赋值 / `if-else` / `while` /
 | 类别 | 项 | 状态 |
 |---|---|---|
 | **boot2 独有缺口** | `link "lib"` 链接指令透传（ncc 进链接命令行，boot2 静默丢弃） | 唯一干净的 boot2-only 缺口，待补 |
-| **BNF 有、ncc 也拒**（boot2 可领先） | ~~通用类型别名~~（本轮已补）、函数指针作形参/返回、C 风格声明 `x,y:i32`、显式原型 `;`、`linkas`、函数指针数组、`align` 块 | 按需推进 |
+| **BNF 有、ncc 也拒**（boot2 可领先） | ~~通用类型别名~~（已补）、函数指针作形参/返回、C 风格声明 `x,y:i32`、显式原型 `;`、函数指针数组、`align` 块 | 按需推进 |
 | **2.0 预留（非本轮）** | struct/ADT 解构模式、动态数组自动增长、`::` 作用域、fx 定点小数点、运行时 `(ptr,len)` 切片 | 设计书明确留 2.0 |
 
 > 注：ncc 的 pos/err 语料已被 boot2 全覆盖（73/36）；上表是超出语料、需专项用例驱动的 BNF 完整度推进。

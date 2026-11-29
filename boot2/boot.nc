@@ -4875,7 +4875,7 @@ func top() {
     if is_kw("module") == 1 { skip_line() return }
     if is_kw("use") == 1 { use_module() return }
     if is_kw("link") == 1 { skip_line() return }
-    if is_kw("linkas") == 1 { emsg("linkas 尚未实现（静态库导出命名）") skip_line() return }
+    if is_kw("linkas") == 1 { emsg("语法记号 'linkas' 已从本方言移除（静态库导出命名不属于 selfhost 语法）") skip_line() return }
     if is_kw("import") == 1 { skip_line() return }
     if is_kw("cooking") == 1 { cooking_block() return }
     if is_kw("static_assert") == 1 { adv() skip_parens() return }
