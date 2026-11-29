@@ -67,3 +67,6 @@ selftest_out/
 
 # link 回归产物
 linktest_out/
+
+# xmake 配置缓存（本项目未用 xmake 编排，见 docs/README）
+.xmake/
