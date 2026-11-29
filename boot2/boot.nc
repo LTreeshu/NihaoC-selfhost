@@ -4552,6 +4552,9 @@ func emit_func(haskw i32) {
     skip_nl()
     need_p("(")
     rcode i32 = 12
+    isfpret i32 = 0
+    innerret i32 = 0
+    fpargpos i32 = 0
     /* 参数：先把参数区文本收集到临时区，再输出 */
     mark i32 = goutn
     eo("(")
@@ -4572,6 +4575,73 @@ func emit_func(haskw i32) {
         c i32 = code_of(gi)
         if c == 0 { c = 4 }
         adv()
+        skip_nl()
+        if is_p("(") == 1 {
+            /* 函数指针形参：name void(params) ret → 输出 RET (*name)(params) */
+            savegi i32 = gi
+            dep i32 = 1
+            adv()
+            while dep > 0 {
+                if ck() == 8 { break }
+                if is_p("(") == 1 { dep = dep + 1 adv() continue }
+                if is_p(")") == 1 { dep = dep - 1 adv() continue }
+                adv()
+            }
+            skip_nl()
+            if is_kw("const") == 1 { adv() }
+            else if is_kw("flow") == 1 { adv() }
+            else if is_kw("static") == 1 { adv() }
+            else if is_kw("var") == 1 { adv() }
+            fpret i32 = code_of(gi)
+            if fpret == 0 { fpret = 12 }
+            gi = savegi
+            if first == 0 { eo(", ") }
+            first = 0
+            if fpret == 12 { eo("void* ") }
+            else if fpret == 11 { eo("char* ") }
+            else if fpret == 10 { eo("char ") }
+            else { ctype(fpret) espace() }
+            eo("(*")
+            etk(pt)
+            eo(")(")
+            dep = 1
+            adv()
+            ffirst i32 = 1
+            while dep > 0 {
+                if ck() == 8 { break }
+                if is_p("(") == 1 { dep = dep + 1 adv() continue }
+                if is_p(")") == 1 { dep = dep - 1 adv() continue }
+                skip_nl()
+                if dep == 1 {
+                    if ck() == 1 {
+                        pc i32 = code_of(gi)
+                        if pc > 0 { adv() }
+                        else { adv() skip_nl() pc = code_of(gi) if pc == 0 { pc = 4 } adv() }
+                        pd i32 = skip_dims()
+                        if ffirst == 0 { eo(", ") }
+                        ffirst = 0
+                        if pc == 12 { eo("void*") }
+                        else if pc == 11 { eo("char*") }
+                        else if pc == 10 { if pd > 0 { eo("char*") } else { eo("char") } }
+                        else { ctype(pc) if pd > 0 { eo("*") } }
+                        if is_p(",") == 1 { adv() }
+                        continue
+                    }
+                }
+                adv()
+            }
+            eo(")")
+            /* 消费 fp 的返回类型 token（前瞻只读不消耗，主趟在此越过） */
+            skip_nl()
+            if is_kw("const") == 1 { adv() }
+            else if is_kw("flow") == 1 { adv() }
+            else if is_kw("static") == 1 { adv() }
+            else if is_kw("var") == 1 { adv() }
+            if ck() == 1 { adv() }
+            sym_add(pt, 12, 0, fpret, pv)
+            if is_p(",") == 1 { adv() }
+            continue
+        }
         d i32 = skip_dims()
         sym_add(pt, c, d, 0, pv)
         if first == 0 { eo(", ") }
@@ -4600,7 +4670,30 @@ func emit_func(haskw i32) {
         rcode = code_of(gi)
         if rcode == 0 { rcode = 12 }
         adv()
-        d2 i32 = skip_dims()
+        skip_nl()
+        if is_p("(") == 1 {
+            /* 函数指针返回类型：void(innerparams) innerret → 输出 INNERRET (*name)(ownargs)(innerparams) */
+            isfpret = 1
+            fpargpos = gi
+            fdep i32 = 1
+            adv()
+            while fdep > 0 {
+                if ck() == 8 { break }
+                if is_p("(") == 1 { fdep = fdep + 1 adv() continue }
+                if is_p(")") == 1 { fdep = fdep - 1 adv() continue }
+                adv()
+            }
+            skip_nl()
+            if is_kw("const") == 1 { adv() }
+            else if is_kw("flow") == 1 { adv() }
+            else if is_kw("static") == 1 { adv() }
+            else if is_kw("var") == 1 { adv() }
+            innerret = code_of(gi)
+            if innerret == 0 { innerret = 12 }
+            if ck() == 1 { adv() }
+        } else {
+            d2 i32 = skip_dims()
+        }
     }
     /* 输出：ret name(args) */
     /* 目前 args 已写入输出，需重排：先把 args 挪到临时区 */
@@ -4613,23 +4706,67 @@ func emit_func(haskw i32) {
         k = k + 1
     }
     goutn = mark
-    if txt_eq(nt, "main") == 1 { eo("int ") }
-    else if rcode == 12 { if rvis > 0 { eo("void* ") } else { eo("void ") } }
-    else {
-        if rcode == 11 { eo("char* ") }
-        else if rcode == 10 { eo("char ") }
-        else { ctype(rcode) espace() }
+    if isfpret == 1 {
+        /* 函数指针返回：INNERRET (*name)(ownargs)(innerargs) */
+        if innerret == 12 { eo("void* ") }
+        else if innerret == 11 { eo("char* ") }
+        else if innerret == 10 { eo("char ") }
+        else { ctype(innerret) espace() }
+        eo("(*")
+        etk(nt)
+        ec(40)
+        k = 0
+        while k < nargs { ec(o.(i8[524288])[tmp + k]) k = k + 1 }
+        ec(41)
+        eo(")(")
+        gisav i32 = gi
+        gi = fpargpos
+        fdep2 i32 = 1
+        adv()
+        ffirst2 i32 = 1
+        while fdep2 > 0 {
+            if ck() == 8 { break }
+            if is_p("(") == 1 { fdep2 = fdep2 + 1 adv() continue }
+            if is_p(")") == 1 { fdep2 = fdep2 - 1 adv() continue }
+            skip_nl()
+            if fdep2 == 1 {
+                if ck() == 1 {
+                    ipc i32 = code_of(gi)
+                    if ipc > 0 { adv() }
+                    else { adv() skip_nl() ipc = code_of(gi) if ipc == 0 { ipc = 4 } adv() }
+                    ipd i32 = skip_dims()
+                    if ffirst2 == 0 { eo(", ") }
+                    ffirst2 = 0
+                    if ipc == 12 { eo("void*") }
+                    else if ipc == 11 { eo("char*") }
+                    else if ipc == 10 { if ipd > 0 { eo("char*") } else { eo("char") } }
+                    else { ctype(ipc) if ipd > 0 { eo("*") } }
+                    if is_p(",") == 1 { adv() }
+                    continue
+                }
+            }
+            adv()
+        }
+        gi = gisav
+        ec(41)
+        espace()
+        gret = innerret
+    } else {
+        if txt_eq(nt, "main") == 1 { eo("int ") }
+        else if rcode == 12 { if rvis > 0 { eo("void* ") } else { eo("void ") } }
+        else {
+            if rcode == 11 { eo("char* ") }
+            else if rcode == 10 { eo("char ") }
+            else { ctype(rcode) espace() }
+        }
+        etk(nt)
+        ec(40)
+        k = 0
+        while k < nargs { ec(o.(i8[524288])[tmp + k]) k = k + 1 }
+        ec(41)
+        espace()
+        gret = rcode
     }
-    etk(nt)
-    ec(40)
-    k = 0
-    while k < nargs {
-        ec(o.(i8[524288])[tmp + k])
-        k = k + 1
-    }
-    ec(41)
-    espace()
-    gret = rcode
     skip_nl()
     if txt_eq(nt, "main") == 1 { block_main() } else { block() }
     gn = sav_gn
@@ -4726,6 +4863,68 @@ func emit_protos() {
                                     if pc == 0 { pc = 4 }
                                     adv()
                                 }
+                                if is_p("(") == 1 {
+                                    /* 函数指针形参原型：RET (*)(params) */
+                                    savegi i32 = gi
+                                    dep i32 = 1
+                                    adv()
+                                    while dep > 0 {
+                                        if ck() == 8 { break }
+                                        if is_p("(") == 1 { dep = dep + 1 adv() continue }
+                                        if is_p(")") == 1 { dep = dep - 1 adv() continue }
+                                        adv()
+                                    }
+                                    skip_nl()
+                                    if is_kw("const") == 1 { adv() }
+                                    else if is_kw("flow") == 1 { adv() }
+                                    else if is_kw("static") == 1 { adv() }
+                                    else if is_kw("var") == 1 { adv() }
+                                    fpret i32 = code_of(gi)
+                                    if fpret == 0 { fpret = 12 }
+                                    gi = savegi
+                                    if first == 0 { eo(", ") }
+                                    first = 0
+                                    if fpret == 12 { eo("void*") }
+                                    else if fpret == 11 { eo("char*") }
+                                    else if fpret == 10 { eo("char") }
+                                    else { ctype(fpret) }
+                                    eo("(*)(")
+                                    dep = 1
+                                    adv()
+                                    ffirst i32 = 1
+                                    while dep > 0 {
+                                        if ck() == 8 { break }
+                                        if is_p("(") == 1 { dep = dep + 1 adv() continue }
+                                        if is_p(")") == 1 { dep = dep - 1 adv() continue }
+                                        skip_nl()
+                                        if dep == 1 {
+                                            if ck() == 1 {
+                                                ic i32 = code_of(gi)
+                                                if ic > 0 { adv() }
+                                                else { adv() skip_nl() ic = code_of(gi) if ic == 0 { ic = 4 } adv() }
+                                                id i32 = skip_dims()
+                                                if ffirst == 0 { eo(", ") }
+                                                ffirst = 0
+                                                if ic == 12 { eo("void*") }
+                                                else if ic == 11 { eo("char*") }
+                                                else if ic == 10 { if id > 0 { eo("char*") } else { eo("char") } }
+                                                else { ctype(ic) if id > 0 { eo("*") } }
+                                                if is_p(",") == 1 { adv() }
+                                                continue
+                                            }
+                                        }
+                                        adv()
+                                    }
+                                    eo(")")
+                                    skip_nl()
+                                    if is_kw("const") == 1 { adv() }
+                                    else if is_kw("flow") == 1 { adv() }
+                                    else if is_kw("static") == 1 { adv() }
+                                    else if is_kw("var") == 1 { adv() }
+                                    if ck() == 1 { adv() }
+                                    if is_p(",") == 1 { adv() }
+                                    continue
+                                }
                                 pd i32 = skip_dims()
                                 if first == 0 { eo(", ") }
                                 first = 0
@@ -4765,7 +4964,75 @@ func emit_protos() {
                 rc i32 = code_of(gi)
                 if rc > 0 { adv() }
                 if rc == 0 { rc = 12 }
+                skip_nl()
+                prc_isfp i32 = 0
+                prc_innerret i32 = 0
+                prc_fpargpos i32 = 0
+                if is_p("(") == 1 {
+                    prc_isfp = 1
+                    prc_fpargpos = gi
+                    pdep i32 = 1
+                    adv()
+                    while pdep > 0 {
+                        if ck() == 8 { break }
+                        if is_p("(") == 1 { pdep = pdep + 1 adv() continue }
+                        if is_p(")") == 1 { pdep = pdep - 1 adv() continue }
+                        adv()
+                    }
+                    skip_nl()
+                    if is_kw("const") == 1 { adv() }
+                    else if is_kw("flow") == 1 { adv() }
+                    else if is_kw("static") == 1 { adv() }
+                    else if is_kw("var") == 1 { adv() }
+                    prc_innerret = code_of(gi)
+                    if prc_innerret == 0 { prc_innerret = 12 }
+                    if ck() == 1 { adv() }
+                }
                 /* 先写返回类型 + 名字，再回放参数类型 */
+                if prc_isfp == 1 {
+                    if prc_innerret == 12 { eo("void* ") }
+                    else if prc_innerret == 11 { eo("char* ") }
+                    else if prc_innerret == 10 { eo("char ") }
+                    else { ctype(prc_innerret) espace() }
+                    eo("(*")
+                    etk(nt)
+                    ec(40)
+                    kz = 0
+                    while kz < nargs { ec(o.(i8[524288])[tmp + kz]) kz = kz + 1 }
+                    ec(41)
+                    eo(")(")
+                    gisav2 i32 = gi
+                    gi = prc_fpargpos
+                    pdep2 i32 = 1
+                    adv()
+                    pfirst2 i32 = 1
+                    while pdep2 > 0 {
+                        if ck() == 8 { break }
+                        if is_p("(") == 1 { pdep2 = pdep2 + 1 adv() continue }
+                        if is_p(")") == 1 { pdep2 = pdep2 - 1 adv() continue }
+                        skip_nl()
+                        if pdep2 == 1 {
+                            if ck() == 1 {
+                                pic i32 = code_of(gi)
+                                if pic > 0 { adv() }
+                                else { adv() skip_nl() pic = code_of(gi) if pic == 0 { pic = 4 } adv() }
+                                pid i32 = skip_dims()
+                                if pfirst2 == 0 { eo(", ") }
+                                pfirst2 = 0
+                                if pic == 12 { eo("void*") }
+                                else if pic == 11 { eo("char*") }
+                                else if pic == 10 { if pid > 0 { eo("char*") } else { eo("char") } }
+                                else { ctype(pic) if pid > 0 { eo("*") } }
+                                if is_p(",") == 1 { adv() }
+                                continue
+                            }
+                        }
+                        adv()
+                    }
+                    gi = gisav2
+                    ec(41)
+                    eo("; ")
+                } else {
                 if txt_eq(nt, "main") == 1 { eo("int ") }
                 else if rc == 12 { if rv > 0 { eo("void* ") } else { eo("void ") } }
                 else if rc == 11 { eo("char* ") }
@@ -4779,6 +5046,7 @@ func emit_protos() {
                     kz = kz + 1
                 }
                 eo("); ")
+                }
             }
         } else {
             adv()

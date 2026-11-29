@@ -7,7 +7,7 @@
 
 - 参照：ncc **v0.2.3**（`NihaoC/ncc` 经 xmake 构建）。
 - 自举链：boot2 → boot3 → boot4 达 **byte-exact FIXPOINT**（b3.c ≡ b4.c）。
-- 门禁：pos **73/73**、err **36/36**、selftest **12/12**、LINKTEST **OK**、ASan **0 内存错误**。
+- 门禁：pos **73/73**、err **36/36**、selftest **14/14**、LINKTEST **OK**、ASan **0 内存错误**。
 - 方言版本：selfhost-grammar **0.2**。
 
 ## 2. 与上游 BNF 的差异登记
@@ -21,6 +21,7 @@ selfhost 方言独立于上游 `NihaoC/docs/BNF.md`（v2.11）演进，已领先
 | 通用类型别名 | §2.2 | **已实现**（上游 ncc 反而拒绝） |
 | flow 自动释放 | §11.1/§12.1（上游未落地） | **已实现** |
 | `u64` | §3 | **已实现**（按 int64_t 存储） |
+| 函数指针作形参/返回 | §3/§7（ncc 连链式调用都拒） | **已实现**（定义+原型两路，含链式调用、嵌套返回） |
 | 类型名值位置诊断 | — | **已实现**（对齐 ncc，消除 `Type{...}` 静默错值） |
 
 ## 3. S4 开发日志
@@ -81,8 +82,22 @@ boot2 把 `link "NAME" [as] alias` 出成产物的 `#pragma comment(lib, "NAME")
 
 本机 xmake(v3.0.9+HEAD, mingw) 的 target `on_build` 沙箱**不能执行外部命令**（实测 `os.run`/`os.execv`/`os.iorun` 为 no-op，`os.getcwd`/`pcall` 皆 nil），故不用 xmake 编排门禁。改用 `all.sh`（shell 统一入口）与 `nob.nc`（语言原生驱动）。ncc 自身仍用 xmake 构建（原生 C 编译，走 xmake 工具链，不经 `on_build`，不受此限）。
 
+### 2026-11-29 · 实现函数指针作形参 / 返回值（BNF §3/§7）
+
+此前 boot2 仅支持局部函数指针变量（`emit_fnptr_decl` 出 `R (*name)(args)`）；把 fp 类型用于**形参**或**返回类型**时，`skip_dims()` 只吃 `[`、遇 `(` 返回 0，导致 fp 的 `(...)ret` 内部 token 泄漏成多余形参——`func apply(fp void(i32) i32, v i32)` 被静默出成 `int32_t apply(void* fp, int64_t i32, int32_t v)`（ncc 则直接报错）。这是项目最忌的"静默错码"。
+
+实现（复用 fp 内部表示：code 12 + ptr-to=返回码；零新增全局）：
+- **形参**：参数循环里类型 token 后若紧跟 `(`，前瞻匹配括号求出 fp 返回码，主趟输出 `R (*name)(innerargs)` 并 `sym_add(name,12,0,retc,pv)`，再消费 fp 的返回类型 token；
+- **返回**：返回类型段若 `void` 后紧跟 `(`，输出 `INNERRET (*name)(ownargs)(innerargs)` 的合法 C（ownargs 复用已收集的临时区，innerargs 从保存的 `(` 位置重走出码，无需额外缓冲）；`gret` 置为 innerret；
+- **定义与原型两条路径**（`emit_func` + `emit_protos`）同步改造，否则 tcc 报 incompatible redefinition；
+- 排错：原型分支 `ec(41)` 已闭合 innerargs，误用 `eo("); ")` 多出一个 `)` → 改 `eo("; ")`。
+
+支持链式调用 `pick(0)(10)` 与嵌套 `flow pick(which i32) void(i32) i32`（fp 返回带自身形参）。boot2 在函数指针可用性上**已超出 ncc**——ncc 连 `pick(1)(10)` 都无法解析。
+验证：pos 73 / err 36 / selftest **14**（boot2/3/4 全 14/0，新增 `tests/fp_param.nc`、`tests/fp_return.nc`）/ **FIXPOINT OK**（b3.c≡b4.c）/ **ASan 0**（fp 程序内存干净）。boot.nc 自身不使用 fp 形参/返回 → 自举产物不受影响、不动点天然保持。
+
 ## 4. 变更记录
 
+- **selfhost-grammar 0.3（2026-11-29）**：实现函数指针作形参/返回值（定义+原型两路，含链式调用与嵌套返回），消除静默错码；boot2 在函数指针可用性上超出 ncc。
 - **selfhost-grammar 0.2（2026-11-29）**：实现 `link` 完整语法（出 `#pragma comment(lib,…)`，tcc 链接，`linktest.sh` 端到端回归）；从"待补齐"移出。
 - **selfhost-grammar 0.1（2026-11-29）**：建立独立语法目录；移除 `linkas`（boot2 改为"已移除"诊断，仍命中 err 语料）；登记已领先项（通用别名、flow 自动释放、u64、类型名值位置诊断）。
 
@@ -97,3 +112,4 @@ boot2 把 `link "NAME" [as] alias` 出成产物的 `#pragma comment(lib, "NAME")
 | `v0.2.7-selfhost` | + 通用类型别名 |
 | `v0.2.8-selfhost` | 移除 `linkas`、建立独立文档目录 |
 | `v0.2.9-selfhost` | 实现 `link` 完整语法 |
+| `v0.3.0-selfhost` | 函数指针作形参/返回值（含链式调用、嵌套返回），超出 ncc |

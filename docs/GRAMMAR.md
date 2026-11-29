@@ -79,7 +79,7 @@ flow cf Color = GREEN
 
 - 数组 `T[N]`；维度规范化：`[]`→`[8]`、`[N..]`/`[..N]`/`[N...]`/`[...]`→按容量（默认 8）。
 - 多维 `i32[2][3]`；指针数组 `void[n]`、多维 `void[n][m]`。
-- 函数指针类型 `void(参数类型列表) [返回类型]`，可赋值、可调用。
+- 函数指针类型 `void(参数类型列表) [返回类型]`，可赋值、可调用、可作形参/返回值（见 §7）。
 - **类型别名** `alias X = T`：X 可用于声明、形参、字段、`sizeof`、`.(X)`、数组元素；支持链式 `alias B = A`。
 
 ```
@@ -220,9 +220,9 @@ while code {
 ```
 func add(a i32, b i32) i32 { return a + b }
 
-flow func make() void {
+flow make() void {             // 返回属性 flow 取代 func（不写 "flow func"）
     flow p void = malloc(i8[16])
-    return p               // 裸标识符返回 → 所有权移交调用方
+    return p                   // 裸标识符返回 → 所有权移交调用方
 }
 
 func apply(a i32[], n i32) i32 {   // 数组形参按指针衰减
@@ -231,6 +231,32 @@ func apply(a i32[], n i32) i32 {   // 数组形参按指针衰减
     return s
 }
 ```
+
+### 函数指针作形参 / 返回值
+
+函数指针类型 `void(参数类型列表) [返回类型]` 既可用于形参，也可用于返回值（返回属性 `flow` 的函数返回堆/动态指针）。
+
+```
+func twice(x i32) i32 { return x * 2 }
+func thrice(x i32) i32 { return x * 3 }
+
+// 形参是函数指针：C 出 int32_t (*fp)(int32_t)
+func callit(fp void(i32) i32, v i32) i32 { return fp(v) }
+
+// 返回值是函数指针：C 出 int32_t (*pick(int32_t))(int32_t)
+flow pick(which i32) void(i32) i32 {
+    if which == 0 { return twice }
+    return thrice
+}
+
+func main() {
+    print("%d\n", callit(twice, 50))      // 100
+    f void(i32) i32 = pick(1)
+    print("%d\n", f(10))                  // 30
+    print("%d\n", pick(0)(10))            // 20（链式调用返回的函数指针）
+}
+```
+
 
 ## 8. 可见性系统与内存管理
 
