@@ -1,79 +1,125 @@
-# NihaoC 自举编译器（boot2）语法设计说明
+# NihaoC-selfhost 语法设计说明
 
-> 本文描述 **boot2 当前实际实现**的语法，随代码演进更新；与语言设计书 `NihaoC/docs/BNF.md`（v2.11，规范层）区分：
-> BNF.md 是"应当是什么"，本文是"boot2 现在支持什么"。二者差异集中记在 §10。
-> 基线：ncc v0.2.3 参照；boot2→boot3→boot4 达 byte-exact FIXPOINT；pos 73/73、err 36/36、selftest 12/12、ASan 0。
-> 更新日期：2026-11-29。
-
----
+本文用散文 + 示例代码描述 **NihaoC-selfhost 自举编译器（boot2）方言** 的语法。
+形式化产生式见同目录 `BNF.md`。演进路线与历史记录不在本文，分别见 `ROADMAP.md`、`JOURNAL.md`。
 
 ## 1. 设计取向
 
-- **单趟直出**：token 化 → 直接出 C（无 AST），符号表仅记「名字 / 类型码 / 维数 / 指向类型 / 可见性 / 状态」。
-- **唯一可信后端**：`ir-c`（产物交宿主 tcc 链接 libc）。
-- **诊断与 ncc 判据同源**：pos 逐字节比运行输出；err 要求「非零退出 + 不产出 + 消息命中」。
-- **内存安全优先**：宁可泄漏，绝不双释放 / 悬垂（见 §8）。
+- **单趟直出**：token 化后直接产出 C（无 AST）。符号表仅记录「名字 / 类型码 / 维数 / 指向类型 / 可见性 / 状态」。
+- **唯一后端 `ir-c`**：产物交宿主 tcc 链接 libc。
+- **内存安全优先**：所有权模型宁可泄漏，绝不双释放 / 悬垂。
 
 ## 2. 词法
 
 - **标识符**：`(字母|_)(字母|数字|_)*`。
-- **关键字**：见 §3–§7 各节；基本类型名与声明修饰符在词法层保留。
-- **字面量**：
-  - 整型：十进制、`0x` 十六进制、`0b` 二进制；可带前缀 `+`/`-`。
-  - 浮点：`1.5`、指数 `1e3`/`2.5E-2`。
-  - 字符：`'a'`、转义 `'\n' '\t' '\r' '\0' '\\' '\'' '\"'`。
-  - 字符串：`"..."`，同转义集。
-  - 布尔：`true` / `false`。
-- **运算符/分隔符**：见 §5、§6。
-- **语句终止**：换行 `\n`、`;`、`#`（兼容保留）三者等价。
+- **字面量**：十进制、`0x` 十六进制、`0b` 二进制；浮点 `1.5`/`1e3`/`2.5E-2`；字符 `'a'`；字符串 `"..."`；布尔 `true`/`false`。整型字面量可带前缀 `+`/`-`。
+- **转义**：`\n \t \r \0 \\ \' \"`。
+- **语句终止**：换行、`;`、`#` 三者等价。
 - **注释**：`//` 行注释、`/* */` 块注释。
+
+```
+flow n i32 = 0x1f        # 十六进制
+flow m i32 = 0b1010      ; 二进制
+flow f f64 = 2.5E-2      换行亦是终止符
+flow s string = "hi\n"
+```
 
 ## 3. 类型系统
 
-### 3.1 基元类型（16 个）
+### 3.1 基元类型
 
-| 类型 | 内部码 | C 落位 | 说明 |
-|---|---|---|---|
-| `i8 i16 i32 i64` | 1 2 3 4 | int8_t…int64_t | 有符号 |
-| `u8 u16 u32 u64` | 5 6 7 **4** | uint8_t…/int64_t | `u64` 按 8 字节存为 int64_t（与 ncc 一致） |
-| `f32 f64` | 8 9 | float / double | |
-| `fx32 fx64` | 3 4 | int32_t / int64_t | 定点小数点未定义，按同宽整型 |
-| `char` | 10 | char | |
-| `string` | 11 | char* | `char[]` 的关键字别名 |
-| `bool` | 13 | int64_t | |
-| `void` | 12 | void* | 通用指针；裸下标/切片为前端错误，须先 `.(T)` |
+| 类型 | C 落位 | 说明 |
+|---|---|---|
+| `i8 i16 i32 i64` | int8_t…int64_t | 有符号整型 |
+| `u8 u16 u32 u64` | uint8_t…/int64_t | `u64` 按 8 字节存为 int64_t |
+| `f32 f64` | float / double | 浮点 |
+| `fx32 fx64` | int32_t / int64_t | 定点小数点未定义，按同宽整型 |
+| `char` | char | |
+| `string` | char* | `char[]` 的关键字别名 |
+| `bool` | int64_t | |
+| `void` | void* | 通用指针；裸下标/切片为前端错误，须先 `.(T)` |
+
+```
+flow a i32 = 10
+flow b u64 = 18446744073709551615
+flow c bool = true
+flow d string = "nihao"
+flow p void = malloc(i8[64])     // 通用指针承载堆地址
+```
 
 ### 3.2 聚合类型
 
-- `Name struct { 字段… }`、`Name union { 字段… }`、`Name enum { 变体… }`（内部码 `20+id`）。
+`Name struct { 字段… }`、`Name union { 字段… }`、`Name enum { 变体… }`。
+
 - **字段分隔**：struct/union 成员只用空白/换行分隔，**不写逗号**；enum 变体允许逗号。
 - **位域**：`flag u8:1`（声明序位布局，`bitoffsetof` 取位偏移）。
 - **成员默认值**：`port i32 = 80`，声明该类型且初值省略该成员时取默认。
-- **枚举显式值**：`Color enum { RED = 5, GREEN, BLUE }`。
+- **枚举显式值**：`RED = 5`。
+
+```
+Point struct {
+    x i32
+    y i32
+}
+
+Flags struct {
+    enabled u8:1
+    mode    u8:3
+}
+
+Color enum {
+    RED = 5, GREEN, BLUE
+}
+
+flow pt Point = { 3, 4 }
+flow cf Color = GREEN
+```
 
 ### 3.3 数组 / 指针 / 别名
 
 - 数组 `T[N]`；维度规范化：`[]`→`[8]`、`[N..]`/`[..N]`/`[N...]`/`[...]`→按容量（默认 8）。
 - 多维 `i32[2][3]`；指针数组 `void[n]`、多维 `void[n][m]`。
-- 函数指针类型 `void(参数类型列表) [返回类型]`，可赋值、可调用（**作形参/返回类型尚未落地**，见 §10）。
-- **通用类型别名**（本轮实现）：`alias X = T`，X 可用于声明、形参、字段、`sizeof`、`.(X)`、数组元素；支持链式 `alias B = A`。内部用令牌流扫描解析（零新增全局，规避 ncc 全局数量上限）。
+- 函数指针类型 `void(参数类型列表) [返回类型]`，可赋值、可调用。
+- **类型别名** `alias X = T`：X 可用于声明、形参、字段、`sizeof`、`.(X)`、数组元素；支持链式 `alias B = A`。
+
+```
+alias Word = u16
+Alias struct { name string }
+alias Named = Alias
+
+flow arr i32[4] = { 1, 2, 3, 4 }
+flow grid i32[2][3]
+flow w Word = 65535
+flow nm Named = { "x" }
+```
 
 ## 4. 程序结构（顶层）
 
-| 产生式 | 状态 | 说明 |
-|---|---|---|
-| `module 名` | ✅ | 记录/跳过 |
-| `use 名{.名}` | ✅ | 模块内联进同一编译；找不到（如 stdio）当空导入 |
-| `func` 函数定义 | ✅ | 见 §7 |
-| `struct`/`union`/`enum` | ✅ | 见 §3.2 |
-| `alias` | ✅ | 见 §3.3 |
-| 全局 `var/const/static/flow` 标量 | ✅ | 全局数组/聚合不支持（地址存 i64 取回） |
-| `cooking { … }` | ✅ | 编译期常量、宏式编译期函数、`static_assert` |
-| `static_assert(expr,"msg")` | ✅ | 编译期断言 |
-| `[[attr]]` | ✅ | `local/inline/weak/used/unused/export`，含 `[[export "名"]]` |
-| `link "lib" [as] 名` | ✅ | **已实现（2026-11-29）**：出 `#pragma comment(lib,"lib")`，tcc 据此链接（端到端验证） |
-| `linkas "名"` | ❌ | **本方言已移除**（写下即诊断"已移除"，非"待实现"） |
-| `import` | — | 跳过（兼容） |
+| 构造 | 说明 |
+|---|---|
+| `module 名` | 记录/跳过 |
+| `use 名{.名}` | 模块内联进同一编译；找不到（如 stdio）当空导入 |
+| `func` 函数定义 | 见 §7 |
+| `struct`/`union`/`enum` | 见 §3.2 |
+| `alias` | 见 §3.3 |
+| 全局 `var/const/static/flow` 标量 | 全局数组/聚合不支持（地址存 i64 取回） |
+| `cooking { … }` | 编译期常量、宏式编译期函数、`static_assert` |
+| `static_assert(expr,"msg")` | 编译期断言 |
+| `[[attr]]` | `local/inline/weak/used/unused/export`，含 `[[export "名"]]` |
+| `link "lib" [as] 名` | 出 `#pragma comment(lib,"lib")`，tcc 据此链接 |
+
+```
+module app
+use stdio
+link "user32"
+
+cooking {
+    const limit i32 = 100
+    static_assert(limit > 0, "limit must be positive")
+}
+
+[[inline]] func helper() i32 { return 1 }
+```
 
 ## 5. 表达式
 
@@ -90,18 +136,73 @@
 - **三元**：`cond ? a : b`。
 - **聚合初值**：位置式 `{3, 4}`、指定式 `{ .port = 8080 }`、混写；数组/多维嵌套花括号。
 - **隐式声明**（语句位置 `x = rhs`，同时完成声明）：字面量取字面量类型、`&x` 取指向 x 的指针、`a[lo..hi]` 取元素指针并记长度、`obj.member` 取成员类型、`f(...)` 取被调返回类型。
-- **内置名**（不参与用户作用域遮蔽）：`sizeof typeof alignof offsetof bitoffsetof holdof structof unionof visof len malloc print`，可见性枚举 `_const _flow _static _var _undef`。
-  - `print`：首实参为字符串字面量 → 格式化输出（不自动换行）；否则按整数打印并换行。
-  - `typeof(T)` 当前等价 `sizeof(T)`。
+
+```
+flow p Point = { 1, 2 }
+flow q Point = p          // 结构体按值复制
+flow v i32 = p.x + p.y
+flow ref i32 = &v         // 取地址
+flow d i32 = ref.()       // 解引用
+flow sel i32 = v > 0 ? 1 : 0
+
+flow buf i8[8] = malloc(i8[8])
+buf[0] = 65
+buf[1..3] = { 1, 2 }      // 切片写
+flow sl void = buf[0..4]  // 切片读为元素指针
+print("%d\n", len(sl))
+
+flow pp void = malloc(Point)
+pp.(Point).x = 9          // .(T) 解引用后取成员
+```
+
+### 内置名
+
+不参与用户作用域遮蔽的内置名：`sizeof typeof alignof offsetof bitoffsetof holdof structof unionof visof len malloc print`，以及可见性枚举 `_const _flow _static _var _undef`。
+
+- `print`：首实参为字符串字面量 → 格式化输出（不自动换行）；否则按整数打印并换行。
+- `typeof(T)` 等价 `sizeof(T)`。
+
+```
+print("%d\n", sizeof(i32))
+print("%d\n", offsetof(Point, y))
+print("%d\n", visof(p))
+```
 
 ## 6. 语句
 
 `if / else if / else`、`while`、`do <expr> <block>`（条件在块**外先**求值，非 C 的 do-while，`do` 内不支持 `is`）、`for <init>; <cond>; <step> <block>`（init 可声明、step 任意表达式）、`switch/case/default`（各 case 不向下穿透，自动补 `break`）、`break`、`continue`、`goto 标签` / `标签:`（函数内唯一，前后定义均可）、`return [expr]`（含 `return {a,b}` 复合返回）、块语句、表达式语句、空语句。
 
-**`is` 模式匹配**（仅 `while` 循环体，块形式，多分支按源码序首匹配即止）：
-- 合法模式：`_` 通配、整数字面量（含正负）、闭区间 `lo..hi`、枚举变体、可见性枚举、`<标识符>`（按值比较，不引入新绑定）。
-- 匹配对象是 `while` 条件表达式的值。
-- 循环体外写 `is`、`do` 体内写 `is` 均为编译期错误。
+```
+if v > 0 { puts("pos") } else if v < 0 { puts("neg") } else { puts("zero") }
+
+while i < 10 { i += 1 }
+
+do i > 0 { print(i); i -= 1 }
+
+for i = 0; i < 3; i += 1 { print(i) }
+
+switch color {
+    case RED:   puts("red")
+    case GREEN: puts("green")
+    default:    puts("other")
+}
+
+goto done
+...
+done:
+```
+
+### `is` 模式匹配
+
+仅用于 `while` 循环体（块形式），多分支按源码序首匹配即止。匹配对象是 `while` 条件表达式的值。合法模式：`_` 通配、整数字面量（含正负）、闭区间 `lo..hi`、枚举变体、可见性枚举、`<标识符>`（按值比较，不引入新绑定）。循环体外写 `is`、`do` 体内写 `is` 均为编译期错误。
+
+```
+while code {
+    is _ { puts("any") }
+    is 0..9 { puts("digit") }
+    is RED { puts("red") }
+}
+```
 
 ## 7. 函数
 
@@ -110,12 +211,28 @@
 返回属性 ::= func | flow | static | const
 形参     ::= [形参属性] 名 类型 ; 形参属性 ::= func|flow|static|const|var
 ```
+
 - 无返回值 / 返回非指针 → `func`；返回 `void` 指针按存储期选 `flow`（动态，调用方拥有）/`static`/`const`。
-- 调用方接收规则（§7.2 矩阵）由 `vis_ok` 判定。
+- 调用方接收规则由可见性矩阵（§8.2）判定。
 - 互递归支持（原型预登记）。
 - 函数体 `{` 与签名同行或换行均可。
 
-## 8. 可见性系统与内存管理 ★
+```
+func add(a i32, b i32) i32 { return a + b }
+
+flow func make() void {
+    flow p void = malloc(i8[16])
+    return p               // 裸标识符返回 → 所有权移交调用方
+}
+
+func apply(a i32[], n i32) i32 {   // 数组形参按指针衰减
+    flow s i32 = 0
+    for i = 0; i < n; i += 1 { s += a[i] }
+    return s
+}
+```
+
+## 8. 可见性系统与内存管理
 
 ### 8.1 每符号状态机（`gstate`）
 
@@ -124,10 +241,10 @@
 | 0 | 干净 |
 | 1 | 冻结（借用中，不可读写） |
 | 2 | 失效（所有权已转移） |
-| **3** | **拥有堆块**（块/函数退出自动 `free`） |
-| **4** | **冻结且拥有**（借用冻结，解冻恢复 3） |
+| 3 | 拥有堆块（块/函数退出自动 `free`） |
+| 4 | 冻结且拥有（借用冻结，解冻恢复 3） |
 
-### 8.2 可见性/所有权传递矩阵（4×4，`vis_ok`）
+### 8.2 可见性/所有权传递矩阵（4×4）
 
 | 源 \ 目标 | const | static | flow | var |
 |---|---|---|---|---|
@@ -143,61 +260,35 @@
 
 | 右值形态 | 退出是否 free |
 |---|---|
-| `malloc(T)` 等堆分配 | ✅ free |
-| `flow` 返回值的接收方（显式/隐式） | ✅ free（被调方 `return p` 移交，不 free） |
-| 字符串字面量 / `&x` / 聚合初值 | ❌ 不 free |
-| 已把所有权转移出去的源 | ❌ 不 free（接收方 free，防双释放） |
+| `malloc(T)` 等堆分配 | free |
+| `flow` 返回值的接收方（显式/隐式） | free（被调方 `return p` 移交，不 free） |
+| 字符串字面量 / `&x` / 聚合初值 | 不 free |
+| 已把所有权转移出去的源 | 不 free（接收方 free，防双释放） |
 
 - **块/函数退出**：对区间内状态 3 的符号生成 `free((void*)x)`（块退出清状态；`return` 路径不清，保证每条运行路径恰释放一次）。
-- **提前 return**：`emit_func` 压入 code 0 哨兵定位本函数符号区间，`emit_return` 把 return 重构为
-  `{ T __nrv = (expr); free(...); return __nrv; }`——**先求值后释放**，杜绝 `return p.(T)` 的 UAF。
+- **提前 return**：把 return 重构为 `{ T __nrv = (expr); free(...); return __nrv; }`——先求值后释放，杜绝 `return p.(T)` 的 UAF。
 - **整变量重绑定** `p = rhs`：按新右值重判来源；非 malloc → 不再 free。
 - **显式 `free(x)`**：注销所有权，防退出双释放。
-- 语言层无 auto-free 之外的回收：重绑定点不插 free（旧块泄漏，避免别名双释放）。
+
+```
+func demo() {
+    flow p void = malloc(i8[32])   // 状态 3
+    p[0] = 1
+    // 块退出自动 free((void*)p)
+}
+
+func explicit() {
+    flow q void = malloc(i8[8])
+    free(q)                        // 显式释放 → 注销所有权，退出不重复 free
+}
+```
 
 ## 9. 与 C 的互操作 / 平台约束
 
 - 未知标识符 → 外部符号（`fopen/fread/fwrite/fclose/getenv` 等直连 libc）。
 - 全局只能放标量；大缓冲走 `malloc`（栈帧上限约 6000 字节）。
 - 数组形参一维可用（原型按指针衰减）。
-- 诊断写 **stdout**（boot2 由 ncc 编译，ncc 无 stderr 通道；harness 合并两股流后判据等价）。
 
-## 10. 待补齐 / 已知边界（诚实清单）
-
-| 类别 | 项 | 现状 |
-|---|---|---|
-| **已补齐** | `link "lib"` 链接指令（2026-11-29）：出 `#pragma comment(lib,…)`，tcc 链接；`linktest.sh` 端到端回归（含无 link 对照） |
-| **BNF 有、ncc 也拒** | 函数指针作形参/返回、C 风格声明 `x,y:i32`、显式原型 `;`、函数指针数组、`align` 块 | boot2 可领先但需专项用例 |
-| **本方言已移除** | `linkas`（静态库导出命名不属于 selfhost 语法）；`?=`/`?.`/`?(`/`=>`/`T*`/一元 `*p` | 写下即诊断"已移除" |
-| **2.0 预留** | struct/ADT 解构模式、动态数组自动增长、`::` 作用域、fx 定点小数点、运行时 `(ptr,len)` 切片 | 设计书明确留 2.0 |
-| **诊断深度** | 可见性矩阵为 4 档简化版；所有权只跟 flow 源的借用/转移；调用实参检查部分生效 | 按语料逐族实现 |
-| **内存管理残留** | 多变量声明初值不登记；if/else 汇合点路径合并保守（至多泄漏、绝不双释放） | 保守方向，安全 |
-| **错误恢复** | 出错后按行/括号跳过，不保证只报一条 | err 判据只要求命中期望串 |
-
----
-
-## 11. 改进建议
-
-**A. 语法可用性（boot2 领先 ncc，可继续）**
-1. **函数指针作形参/返回值**：当前仅支持局部函数指针变量；补 `func apply(fp void(i32) i32, …)` 与返回函数指针。BNF §3/§7 有、ncc 拒，boot2 可实现且运行可观测——建议作为下一轮首选。
-2. ~~**`link` 透传**~~ ✅ 已实现（2026-11-29）：产物注入 `#pragma comment(lib, "NAME")`，tcc 据此链接；`linktest.sh` 端到端回归（含无 link 对照）。
-3. **显式函数原型 `;`**：BNF §7 合法、ncc 拒；boot2 已有原型预登记机制，落地成本低。
-
-**B. 内存管理（把"至多泄漏"往"精确回收"推进）**
-4. **重绑定点回收旧堆块**：目前 `p = 新值` 保守泄漏；可在能静态证明无别名时插入 `free(旧)`。
-5. **if/else 汇合点路径合并**：引入简单的"每符号最后使用点"分析，在汇合处统一 free，减少分支路径泄漏。
-6. **stderr 通道**：给 boot2 增加 stderr 输出（需 ncc 侧 `use stdio` 暴露 `eprint`，或产物层直接 `fprintf(stderr,…)`），使诊断流与 ncc 一致，去掉 stdout 妥协。
-
-**C. 类型系统**
-7. **`u64` 真正无符号**：现按 int64_t 存储，`print` 大数会显示负值；可引入 `unsigned` 落位与 `%llu`。
-8. **`sizeof(聚合)` 真实字节**：现为 `成员数×8`（8 字节槽模型）；可推进到紧凑字节布局 + 真实 `alignof`（对齐 ncc IR 线的 PB-83 方向）。
-9. **别名参与聚合成员/位域**：确认 `alias` 别名作 struct 字段类型、位域基类型的完整覆盖。
-
-**D. 工程性**
-10. **`alias_resolve` 的性能**：现每次 `code_of` 兜底全令牌扫描（O(n²) 风险）；可在首次遇到 `alias` 时惰性建表（复用 `gtn/gtk2`，`gtk2≥100` 编码别名目标码），把扫描降为 O(1)。
-11. **语法层与诊断层解耦**：boot2 是直出码、无 AST，规则按语料逐族堆积；若要做完整可见性/生命周期分析（§10 诊断深度），建议引入轻量 AST 或属性图，否则矩阵会越补越碎。
-12. **把 boot2 的 BNF 完整度纳入 CI**：当前门禁只跑 ncc 语料；建议增一份"BNF 产生式覆盖表"（类似 `IMPLEMENTATION_STATUS.md`，但针对 boot2），每轮补一项就打勾，防止能力回退且让缺口可视。
-
----
-
-*本文随 boot2 源码更新；代码见 `boot2/boot.nc`，能力边界与语料见 `README.md`。*
+```
+flow f void = fopen("in.txt", "rb")   // fopen 作为外部 libc 符号
+```

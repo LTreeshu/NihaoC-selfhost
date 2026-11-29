@@ -1,0 +1,99 @@
+# NihaoC-selfhost 开发日志（记忆）
+
+本文件是 NihaoC-selfhost 自举编译器的**开发记录**：基线快照、S4 各轮开发日志、与上游差异登记、变更记录。
+前瞻的路线见 `ROADMAP.md`；纯语法定义见 `GRAMMAR.md` / `BNF.md`。
+
+## 1. 当前基线快照
+
+- 参照：ncc **v0.2.3**（`NihaoC/ncc` 经 xmake 构建）。
+- 自举链：boot2 → boot3 → boot4 达 **byte-exact FIXPOINT**（b3.c ≡ b4.c）。
+- 门禁：pos **73/73**、err **36/36**、selftest **12/12**、LINKTEST **OK**、ASan **0 内存错误**。
+- 方言版本：selfhost-grammar **0.2**。
+
+## 2. 与上游 BNF 的差异登记
+
+selfhost 方言独立于上游 `NihaoC/docs/BNF.md`（v2.11）演进，已领先也已裁剪：
+
+| 项 | 上游 BNF.md | selfhost 方言 |
+|---|---|---|
+| `linkas` | §2.1 顶层产生式（2.0 待落地） | **移除**：不再是语法的一部分；写下即诊断"已移除" |
+| `link` | §2.1 | **已实现**：`link "NAME" [as] alias` → 产物出 `#pragma comment(lib,"NAME")`，tcc 据此链接（端到端验证） |
+| 通用类型别名 | §2.2 | **已实现**（上游 ncc 反而拒绝） |
+| flow 自动释放 | §11.1/§12.1（上游未落地） | **已实现** |
+| `u64` | §3 | **已实现**（按 int64_t 存储） |
+| 类型名值位置诊断 | — | **已实现**（对齐 ncc，消除 `Type{...}` 静默错值） |
+
+## 3. S4 开发日志
+
+### 2026-11-28 · 类型名值位置诊断（与 ncc 对齐）
+
+`boot.nc` 的 `primary` 值分支补一条 `code_of(gi) > 0 && sym_find(gi) < 0 → "type name used as value: X"`。此前 `p N = N{7}`（NihaoC 无 `Type{...}` 复合字面量）会被静默出成 `N p = N;{ 7;}`——错值且不报错，正是项目最忌的「编译器不报错却产出不可编译/错值 C」。修复后 rc!=0 且不产出，与 ncc 的 `undeclared variable` 判据等价。枚举成员（`GREEN`）、libc 外部符号（`fopen`/`getenv`）、`sizeof/malloc/.(T)` 的类型位置各走专门路径，不受影响。
+验证：`boot2 → boot3 → boot4` **FIXPOINT OK**，boot3/boot4 跑 pos 73 / err 36 / selftest 6 全绿。见 `probes/probe_type_as_value.nc`。
+
+### 2026-11-28 · 实现未支持语法 `u64` 类型
+
+`code_of` 的标量映射缺 `u64`，导致 `x u64 = …`、`sizeof(u64)`、`u64` 数组在 boot2 下直接崩（ncc 侧正常，按 8 字节存为 `int64_t`）。补一行 `if txt_eq(i, "u64") == 1 { return 4 }`，复用 `i64` 的码 4（`ctype→int64_t`、`size_of_code→8`），与 ncc 逐字节等价（`sizeof(u64)=8`、`18446744073709551615` 打印 `-1`）。
+验证：**FIXPOINT OK**，boot3/boot4 跑 pos 73 / err 36 / selftest 7 全绿。见 `tests/u64_type.nc`。
+
+### 2026-11-28 · 实现内存管理：flow 自动释放（§11.1/§12.1）
+
+ncc 的 ir-c 也不生成 `free`，本轮按设计书落地。实现载体是 `gstate` 状态机扩展（0=净 1=冻结 2=失效 **3=拥有堆块 4=冻结且拥有**，零新增全局——ncc 对编译器源码全局数量有硬上限）：
+- 声明/隐式指针右值以 `malloc(` 开头 → 状态 3，块/函数退出（`block()`/`block_main()` 收尾）对区间内状态 3 的 `void*` 生成 `free`；
+- 字面量 / `&x` / 聚合初值不登记 → 永不 free（free 只读段/栈地址会崩）；
+- `flow→flow` 转移：接收方接管（3），源失效（2）→ 单次释放；
+- 借用冻结：源 3→4，块退出解冻恢复 3（冻结/失效诊断语义不变）；
+- 整变量重绑定按新右值重判；显式 `free(x)` 注销所有权；裸标识符 `return p` 随返回移交。
+
+实现中顺带踩实两条语言事实：**声明式读取构成借用**（`old9 i32 = p.(...)[i]` 冻结 p，条件式读取不算）、ncc 编译器源码**全局变量数量有硬上限**。
+验证：pos 73 / err 36 / selftest 9 / **FIXPOINT OK** / boot3+boot4 selftest 9 / **ASan 0 内存错误**。回归：`tests/flow_transfer.nc`、`tests/flow_rebind.nc`。
+
+### 2026-11-28 · 补齐内存管理边界：flow 返回接收登记 + 提前 return 退出释放
+
+- **调用方接收 flow 返回值登记所有权**（§7.2）：显式 `r void = mk()` 走 emit_decl 的 malloc 判据扩展（右值 `name(` 且 `fn_ret_vis == 2` → 登记 3）；隐式 `r = mk()` 走隐式调用声明分支（`fn_ret_vis(nx) == 2` 或 `malloc` → 登记 3，载体可为 int64，free 带 `(void*)` 转换）。被调方 `return p` 的移交守卫保证不双释放。
+- **提前 return 生成退出释放**：`emit_func` 为每个函数压入一个 **code 0 哨兵符号**（真实符号绝不占 code 0，随 `gn = sav_gn` 回收），`emit_return` 反向扫描定位本函数符号区间并统计状态 3；有则把 return 重构为 `{ T __nrv = (expr); free((void*)x); ...; return __nrv; }`——**先求值后释放**，杜绝 `return p.(T)` 形态的 UAF。哨兵方案绕开了 ncc「编译器源码全局变量数量硬上限」。
+- **路径敏感性**：return 路径的释放**不清编译期状态**（`emit_scope_frees(gn0, keep=1)`，块退出 keep=0）——控制流不再前进故不会双执行，不走该 return 的路径由其自身出口恰释放一次。`sym_add` 统一清零 gstate，消除跨函数索引复用的陈旧状态。
+
+验证：pos 73 / err 36 / selftest **11**（boot2/3/4 全 11/0）/ **FIXPOINT OK** / **ASan 0 内存错误**。回归：`tests/flow_return_recv.nc`、`tests/flow_early_return.nc`。
+
+### 2026-11-29 · 实现通用类型别名（BNF §2.2/§3/§4）
+
+此前 boot2 仅硬编码 `Byte→u8` 一个特例，`alias X = T` 只在 `emit_typedefs` 发一条 C `typedef`，**boot2 自身不认识 X 是类型** → `x X = 7`、`sizeof(X)`、`X` 形参/字段/数组一律崩（且 ncc 也拒绝这些写法，属 boot2 可领先的 BNF 项）。
+实现：`code_of` 兜底前调用新增的 `alias_resolve(i)`——扫描令牌流找 `alias <i> = T`，返回 T 的类型码（目标可为基元/聚合/另一别名，与 `code_of` 互递归解析链式别名）。用令牌扫描而非新增全局表，规避 ncc 编译器源码全局数量硬上限，且对定义顺序鲁棒。
+验证：pos 73 / err 36 / selftest **12**（boot2/3/4 全 12/0）/ **FIXPOINT OK** / **ASan 0**。回归：`tests/alias_type.nc`。boot2 在别名可用性上已超出 ncc。
+
+### 2026-11-29 · 移除 `linkas` + 建立独立语法文档目录
+
+- 从 selfhost BNF 的关键字表与顶层产生式删除 `linkas`，归入"已移除记号"（与 `?=`/`?.`/`=>`/`T*` 同类）。boot2 诊断从 `linkas 尚未实现` 改为 `语法记号 'linkas' 已从本方言移除`——语义从"待办"变为"出局"，且消息仍含 `linkas` → 不破 err 门禁。
+- 建立 `docs/` 独立语法目录（`BNF.md` / `GRAMMAR.md` / `README.md`），selfhost 方言自己拥有、独立演进。
+
+### 2026-11-29 · 实现 `link` 完整语法
+
+boot2 把 `link "NAME" [as] alias` 出成产物的 `#pragma comment(lib, "NAME")`。实测 tcc 0.9.27 会据此在链接期真正引入该库（file-scope pragma 在产物任意位置均生效），无需改工作流脚本、零新增全局。
+验证：pos 73 / err 36 / selftest 12 / **FIXPOINT OK** / **ASan 0**；`linktest.sh` 端到端回归（含无 link 对照，证明 pragma 是必要条件）。
+
+### 2026-11-29 · 语言原生构建/测试驱动 `nob.nc`
+
+效仿 nob.c 的"把构建写成程序"思路，用 NihaoC 语言本身编写 `nob.nc`，经 `system()` 编排 ncc 与各 .sh 脚本（build/test/quick/all/fixpoint）。
+自举 dogfooding：`nob.nc` 由 **boot2** 与 **自举产物 boot3** 分别编译，产出的 `nob.exe` 跑通全流水线（build + 全门禁 + FIXPOINT OK + SELFHOST OK，~2m）。
+排错记录：cmd.exe 不认以 `../` 正斜杠开头的可执行路径 → 构建命令改走 `bash -c "…"`。
+
+### 2026-11-29 · 构建/测试组织选型（xmake 结论）
+
+本机 xmake(v3.0.9+HEAD, mingw) 的 target `on_build` 沙箱**不能执行外部命令**（实测 `os.run`/`os.execv`/`os.iorun` 为 no-op，`os.getcwd`/`pcall` 皆 nil），故不用 xmake 编排门禁。改用 `all.sh`（shell 统一入口）与 `nob.nc`（语言原生驱动）。ncc 自身仍用 xmake 构建（原生 C 编译，走 xmake 工具链，不经 `on_build`，不受此限）。
+
+## 4. 变更记录
+
+- **selfhost-grammar 0.2（2026-11-29）**：实现 `link` 完整语法（出 `#pragma comment(lib,…)`，tcc 链接，`linktest.sh` 端到端回归）；从"待补齐"移出。
+- **selfhost-grammar 0.1（2026-11-29）**：建立独立语法目录；移除 `linkas`（boot2 改为"已移除"诊断，仍命中 err 语料）；登记已领先项（通用别名、flow 自动释放、u64、类型名值位置诊断）。
+
+## 5. 发布标签
+
+| 标签 | 内容 |
+|---|---|
+| `v0.2.3-selfhost` | 首个预编译自举产物（boot4） |
+| `v0.2.4-selfhost` | + `u64` 类型 |
+| `v0.2.5-selfhost` | + flow 自动释放 |
+| `v0.2.6-selfhost` | + flow 返回接收登记、提前 return 退出释放 |
+| `v0.2.7-selfhost` | + 通用类型别名 |
+| `v0.2.8-selfhost` | 移除 `linkas`、建立独立文档目录 |
+| `v0.2.9-selfhost` | 实现 `link` 完整语法 |

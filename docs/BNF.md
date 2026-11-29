@@ -1,20 +1,7 @@
-# NihaoC-selfhost 方言 BNF（独立演进）
+# NihaoC-selfhost 方言 BNF
 
-> **本文件是 NihaoC-selfhost 自举编译器（boot2）自己的语法定义**，独立于参照语言仓库 `NihaoC/docs/BNF.md`（v2.11）演进。
-> 参照 BNF 是"上游语言规范"；本 BNF 是"selfhost 方言实际接受/计划的语法"。两者可有差异：
-> selfhost 已**领先**（通用类型别名、flow 自动释放、u64 等）也已**裁剪**（本方言移除 `linkas`，见下）。
-> 基线：boot2 由 ncc v0.2.3 构建；boot2→boot3→boot4 达 byte-exact FIXPOINT；pos 73 / err 36 / selftest 12 / ASan 0。
-> 版本：selfhost-grammar 0.1（2026-11-29）。
-
-## 0. 与上游 BNF 的差异摘要
-
-| 项 | 上游 BNF.md | selfhost 方言（本文件） |
-|---|---|---|
-| `linkas` | §2.1 顶层产生式（2.0 待落地） | **移除**：不再是语法的一部分；写下即诊断"已移除" |
-| `link` | §2.1 | **已实现**：`link "NAME" [as] alias` → 产物出 `#pragma comment(lib,"NAME")`，tcc 据此链接（已端到端验证） |
-| 通用类型别名 | §2.2 | **已实现**（上游 ncc 反而拒绝） |
-| flow 自动释放 | §11.1/§12.1（上游未落地） | **已实现** |
-| `u64` | §3 | **已实现**（按 int64_t 存储） |
+本文件是 **NihaoC-selfhost 自举编译器（boot2）方言** 的形式语法（BNF 产生式）。
+散文式说明与示例代码见 `GRAMMAR.md`；与上游差异及演进历史见 `JOURNAL.md`，未落地项见 `ROADMAP.md`。
 
 ## 1. 词法
 
@@ -28,7 +15,6 @@
                     | "sizeof" | "typeof" | "alignof" | "offsetof" | "bitoffsetof"
                     | "holdof" | "structof" | "unionof" | "visof" | "true" | "false"
                     | "const" | "flow" | "static" | "var"
-(* 注：本方言不含 "linkas" 与 "import" 关键字；"align" 暂不纳入 *)
 <visibility-enum> ::= "_undef" | "_const" | "_flow" | "_static" | "_var"
 <int-literal>     ::= [ "+"|"-" ] <digit>+ | [ "+"|"-" ] "0x" <hex>+ | [ "+"|"-" ] "0b" ( "0"|"1" )+
 <float-literal>   ::= [ "+"|"-" ] <digit>+ "." <digit>*
@@ -42,8 +28,9 @@
 <delimiter>       ::= "(" ")" "[" "]" "{" "}" ";" "\n" "#"
 ```
 
-> 已移除记号（写下即诊断"已移除"）：`?=`、`?.`、`?(`、`=>`、`T*`、一元 `*p`、`linkas`。
-> `#` 与 `;` 与换行等价，均为语句终止符。
+非保留记号：`linkas`、`import`、`align` 不是本方言关键字。
+已移除记号（写下即语法诊断）：`?=`、`?.`、`?(`、`=>`、`T*`、一元 `*p`、`linkas`。
+`#`、`;`、换行等价，均为语句终止符。
 
 ## 2. 程序结构
 
@@ -54,7 +41,7 @@
                | <cooking-block> | <static-assert> | <attr> | <empty-stmt>
 <module-decl>::= "module" <identifier>
 <use-decl>   ::= "use" <identifier> { "." <identifier> }
-<link-decl>  ::= "link" <string-literal> [ "as" ] <identifier>   (* 出 #pragma comment(lib,"名")，tcc 链接 *)
+<link-decl>  ::= "link" <string-literal> [ "as" ] <identifier>   (* 出 #pragma comment(lib,"名") *)
 <attr>       ::= "[[" <attr-name> { "," <attr-name> } "]]"
 <attr-name>  ::= "local" | "inline" | "weak" | "used" | "unused" | "export" [ <string-literal> ]
 ```
@@ -72,7 +59,7 @@
 <array-size>      ::= <int-literal> | <int-literal> ( ".." | "..." ) | ( ".." | "..." )
 <pointer-type>    ::= "void" { "[" [ <array-size> ] "]" }
 <function-ptr-type> ::= "void" "(" [ <param-type-list> ] ")" [ <type-name> ]
-<alias-decl>      ::= "alias" <identifier> "=" <type-name>     (* 已实现：可用于声明/形参/字段/sizeof/.(T)/数组 *)
+<alias-decl>      ::= "alias" <identifier> "=" <type-name>   (* 可用于声明/形参/字段/sizeof/.(T)/数组 *)
 <type-decl>       ::= <identifier> "struct" "{" { <field-decl> } "}"
                     | <identifier> "union"  "{" { <field-decl> } "}"
                     | <identifier> "enum"   "{" { <enum-variant> } "}"
@@ -88,6 +75,7 @@
 <var-attr>  ::= "const" | "flow" | "static" | "var"
 <multi-init>::= <identifier> "=" <expr>
 ```
+
 - 指针声明必须初始化（语言层无空指针字面量）。
 - 隐式声明（语句位置 `x = rhs`）：按右值形态推类型（字面量 / `&x` / 切片 / 成员 / 调用）。
 
@@ -128,6 +116,7 @@
                     | "visof" "(" <expr> ")" | "len" "(" <identifier> ")"
 <malloc-expr>     ::= "malloc" "(" <type-name> [ "[" <int-literal> "]" ] ")"
 ```
+
 - 优先级：后缀 → 一元 → `* / %` → `+ -` → 移位 → 关系 → 相等 → `&` → `^` → `|` → `&&` → `||` → 三元 → 赋值。
 - 通用 `void` 指针裸下标/切片为前端错误，须先 `.(T)`。
 
@@ -173,18 +162,8 @@
 <static-assert>::= "static_assert" "(" <expr> "," <string-literal> ")"
 ```
 
-## 9. 可见性与内存管理（本方言已实现，语义约束）
+## 9. 可见性与内存管理（语义约束）
 
 - 每符号状态机：`0 干净 / 1 冻结 / 2 失效 / 3 拥有堆块 / 4 冻结且拥有`。
 - 传递矩阵（`const/static/flow/var` 4×4）：见 `GRAMMAR.md §8.2`。
-- 自动释放：`malloc` 绑定 / flow 返回接收 → 块/函数退出 `free`；字面量/`&x`/聚合初值/已转移源 → 不释放；
-  提前 return 先求值后释放；显式 `free` 注销；重绑定按新右值重判。
-
-## 10. 已知未落地（相对本 BNF）
-
-| 项 | 说明 |
-|---|---|
-| 函数指针作形参/返回 | `<function-ptr-type>` 仅支持局部变量，形参/返回未落地 |
-| 运行时 `(ptr,len)` 切片 | `len(a[lo..hi])` 非字面量边界按规范为前端错误；运行时长度留后续 |
-| struct/ADT 解构模式 | `<pattern>` 未含解构（上游亦留 2.0） |
-| `align` 块 | 本方言暂不纳入 |
+- 自动释放：`malloc` 绑定 / flow 返回接收 → 块/函数退出 `free`；字面量/`&x`/聚合初值/已转移源 → 不释放；提前 return 先求值后释放；显式 `free` 注销；重绑定按新右值重判。
