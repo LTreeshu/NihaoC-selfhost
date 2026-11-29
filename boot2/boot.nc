@@ -4874,7 +4874,22 @@ func top() {
     if ck() == 8 { return }
     if is_kw("module") == 1 { skip_line() return }
     if is_kw("use") == 1 { use_module() return }
-    if is_kw("link") == 1 { skip_line() return }
+    if is_kw("link") == 1 {
+        /* link "NAME" [as] alias → 出 #pragma comment(lib, "NAME")
+         * tcc 据此在链接期引入该库（file-scope pragma 在产物任意位置均生效，实测验证）；
+         * 字符串 token 含引号，直接作 C 串。零新增全局。 */
+        adv()
+        skip_nl()
+        if ck() == 4 {
+            eo("#pragma comment(lib, ")
+            etk(gi)
+            eo(")\n")
+        } else {
+            emsg("link expects a library name string")
+        }
+        skip_line()
+        return
+    }
     if is_kw("linkas") == 1 { emsg("语法记号 'linkas' 已从本方言移除（静态库导出命名不属于 selfhost 语法）") skip_line() return }
     if is_kw("import") == 1 { skip_line() return }
     if is_kw("cooking") == 1 { cooking_block() return }

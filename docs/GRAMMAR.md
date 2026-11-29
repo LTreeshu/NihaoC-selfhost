@@ -71,7 +71,7 @@
 | `cooking { … }` | ✅ | 编译期常量、宏式编译期函数、`static_assert` |
 | `static_assert(expr,"msg")` | ✅ | 编译期断言 |
 | `[[attr]]` | ✅ | `local/inline/weak/used/unused/export`，含 `[[export "名"]]` |
-| `link "lib" 名` | ⚠️ | **语法接受但静默丢弃**（见 §10） |
+| `link "lib" [as] 名` | ✅ | **已实现（2026-11-29）**：出 `#pragma comment(lib,"lib")`，tcc 据此链接（端到端验证） |
 | `linkas "名"` | ❌ | **本方言已移除**（写下即诊断"已移除"，非"待实现"） |
 | `import` | — | 跳过（兼容） |
 
@@ -166,7 +166,7 @@
 
 | 类别 | 项 | 现状 |
 |---|---|---|
-| **boot2 独有缺口** | `link "lib"` 链接指令 | 静默丢弃，产物无链接信息（ncc 会进链接命令行） |
+| **已补齐** | `link "lib"` 链接指令（2026-11-29）：出 `#pragma comment(lib,…)`，tcc 链接；`linktest.sh` 端到端回归（含无 link 对照） |
 | **BNF 有、ncc 也拒** | 函数指针作形参/返回、C 风格声明 `x,y:i32`、显式原型 `;`、函数指针数组、`align` 块 | boot2 可领先但需专项用例 |
 | **本方言已移除** | `linkas`（静态库导出命名不属于 selfhost 语法）；`?=`/`?.`/`?(`/`=>`/`T*`/一元 `*p` | 写下即诊断"已移除" |
 | **2.0 预留** | struct/ADT 解构模式、动态数组自动增长、`::` 作用域、fx 定点小数点、运行时 `(ptr,len)` 切片 | 设计书明确留 2.0 |
@@ -180,7 +180,7 @@
 
 **A. 语法可用性（boot2 领先 ncc，可继续）**
 1. **函数指针作形参/返回值**：当前仅支持局部函数指针变量；补 `func apply(fp void(i32) i32, …)` 与返回函数指针。BNF §3/§7 有、ncc 拒，boot2 可实现且运行可观测——建议作为下一轮首选。
-2. **`link` 透传**：产物注入 `#pragma comment(lib, …)`（MSVC/clang-cl），并在 tcc 工作流约定 `// link: xxx → -lxxx`。补齐唯一干净的 boot2-only 缺口。
+2. ~~**`link` 透传**~~ ✅ 已实现（2026-11-29）：产物注入 `#pragma comment(lib, "NAME")`，tcc 据此链接；`linktest.sh` 端到端回归（含无 link 对照）。
 3. **显式函数原型 `;`**：BNF §7 合法、ncc 拒；boot2 已有原型预登记机制，落地成本低。
 
 **B. 内存管理（把"至多泄漏"往"精确回收"推进）**

@@ -26,4 +26,5 @@
 
 ## 变更记录
 
+- **selfhost-grammar 0.2（2026-11-29）**：**实现 `link` 完整语法**——`link "NAME" [as] alias` 出 `#pragma comment(lib,"NAME")`，tcc 据此链接（`linktest.sh` 端到端回归，含无 link 对照）；从"待补齐"移出。
 - **selfhost-grammar 0.1（2026-11-29）**：建立独立语法目录；**移除 `linkas`**（boot2 改为"已移除"诊断，仍命中 err 语料）；登记已领先项（通用别名、flow 自动释放、u64、类型名值位置诊断）。

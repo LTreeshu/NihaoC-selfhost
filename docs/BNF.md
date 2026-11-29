@@ -11,7 +11,7 @@
 | 项 | 上游 BNF.md | selfhost 方言（本文件） |
 |---|---|---|
 | `linkas` | §2.1 顶层产生式（2.0 待落地） | **移除**：不再是语法的一部分；写下即诊断"已移除" |
-| `link` | §2.1 | 语法保留，但 boot2 当前**丢弃**（未透传链接，见 §10） |
+| `link` | §2.1 | **已实现**：`link "NAME" [as] alias` → 产物出 `#pragma comment(lib,"NAME")`，tcc 据此链接（已端到端验证） |
 | 通用类型别名 | §2.2 | **已实现**（上游 ncc 反而拒绝） |
 | flow 自动释放 | §11.1/§12.1（上游未落地） | **已实现** |
 | `u64` | §3 | **已实现**（按 int64_t 存储） |
@@ -54,7 +54,7 @@
                | <cooking-block> | <static-assert> | <attr> | <empty-stmt>
 <module-decl>::= "module" <identifier>
 <use-decl>   ::= "use" <identifier> { "." <identifier> }
-<link-decl>  ::= "link" <string-literal> <identifier>        (* 语法接受，boot2 当前丢弃 *)
+<link-decl>  ::= "link" <string-literal> [ "as" ] <identifier>   (* 出 #pragma comment(lib,"名")，tcc 链接 *)
 <attr>       ::= "[[" <attr-name> { "," <attr-name> } "]]"
 <attr-name>  ::= "local" | "inline" | "weak" | "used" | "unused" | "export" [ <string-literal> ]
 ```
@@ -184,7 +184,6 @@
 
 | 项 | 说明 |
 |---|---|
-| `link` 透传 | 语法接受但 boot2 当前丢弃链接指令（唯一干净的待补项） |
 | 函数指针作形参/返回 | `<function-ptr-type>` 仅支持局部变量，形参/返回未落地 |
 | 运行时 `(ptr,len)` 切片 | `len(a[lo..hi])` 非字面量边界按规范为前端错误；运行时长度留后续 |
 | struct/ADT 解构模式 | `<pattern>` 未含解构（上游亦留 2.0） |
