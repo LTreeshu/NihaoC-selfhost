@@ -57,6 +57,10 @@ export NCC=../NihaoC/ncc/build/ncc.exe    # 可覆盖
 ./coverage.sh     # S2：打印 "pos 用例 75 份：OK x / FAIL y / SKIP z"
 ```
 
+> **一把梭**：`./all.sh` 顺序跑「构建 + 全部核心门禁（含自举 FIXPOINT）」；`--quick` 跳过自举、
+> `--asan`/`--cross` 追加。构建/测试用 shell 驱动而非 xmake——本机 xmake 的 `on_build` 沙箱
+> 不能执行外部命令（详见 `docs/README.md`）。
+
 ## 覆盖率（S2 的验收尺子）
 
 判据与 ncc 门禁同源：**boot2 生成 C → tcc 编译 → 实跑 → 与 `tests/pos/*.expect` 逐字节比对**

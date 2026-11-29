@@ -24,6 +24,12 @@
 - 任何"领先上游"或"裁剪上游"的语法决定，先改本目录文档（§0 差异表），再改 boot2；
 - boot2 改动必须同时过：pos 73 / err 36 / selftest / 自举 FIXPOINT / ASan，再刷新 `prebuilt/nihao-selfhost.exe` 并打 `vX.Y.Z-selfhost` tag。
 
+## 构建与测试的组织
+
+- **单一入口：`./all.sh`**（仓库根）——有序跑：ncc 构建 boot1/boot2 → check/coverage/err/selftest/linktest →（默认含）selfhost 自举闭环；`--quick` 跳过自举、`--asan`/`--cross` 追加。脚本本身是单一真源，`all.sh` 只做编排与阶段汇总。
+- **为什么不用 xmake 编排**：本机 xmake(v3.0.9+HEAD, mingw) 的 target `on_build` 沙箱**不能执行外部命令**（实测 `os.run`/`os.execv`/`os.iorun` 为 no-op，`os.getcwd`/`pcall` 皆 nil），无法可靠驱动 ncc/tcc/bash 脚本链。故 selfhost 工作区的构建/测试用 shell 驱动，而非 xmake。
+- **ncc 自身仍用 xmake** 构建（原生 C 编译，走 xmake 工具链，不经 `on_build`，不受此限）。
+
 ## 变更记录
 
 - **selfhost-grammar 0.2（2026-11-29）**：**实现 `link` 完整语法**——`link "NAME" [as] alias` 出 `#pragma comment(lib,"NAME")`，tcc 据此链接（`linktest.sh` 端到端回归，含无 link 对照）；从"待补齐"移出。
