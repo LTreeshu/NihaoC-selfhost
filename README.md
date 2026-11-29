@@ -15,6 +15,8 @@
 NihaoC-selfhost/
 ├── README.md          本文件
 ├── check.sh           S1 回归：编 boot1 → 跑样例 → tcc → 比对期望
+├── all.sh             统一构建+门禁驱动（shell 版一把梭）
+├── nob.nc             语言原生构建/测试驱动（效仿 nob.c，可由 boot2/boot3 编译）
 ├── coverage.sh        S2 度量：用 ncc 自带 pos 用例喂 boot2，逐份比对 .expect
 ├── err.sh             诊断度量：err 用例必须「报错 + 无产物 + 消息命中 .expect」
 ├── selfhost.sh        S3 闭环：ncc→boot2→boot3→不动点 + 样例 + boot3/boot4 全语料
@@ -58,8 +60,9 @@ export NCC=../NihaoC/ncc/build/ncc.exe    # 可覆盖
 ```
 
 > **一把梭**：`./all.sh` 顺序跑「构建 + 全部核心门禁（含自举 FIXPOINT）」；`--quick` 跳过自举、
-> `--asan`/`--cross` 追加。构建/测试用 shell 驱动而非 xmake——本机 xmake 的 `on_build` 沙箱
-> 不能执行外部命令（详见 `docs/README.md`）。
+> `--asan`/`--cross` 追加。另有 **`nob.nc`**——用 NihaoC 语言本身写的同款构建/测试驱动（效仿 nob.c），
+> 由 boot2 或自举产物 boot3 编译成 `nob.exe` 后 `./nob.exe all` 运行（见 `docs/README.md`）。
+> 构建/测试用 shell/NihaoC 驱动而非 xmake——本机 xmake 的 `on_build` 沙箱不能执行外部命令。
 
 ## 覆盖率（S2 的验收尺子）
 

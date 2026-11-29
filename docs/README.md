@@ -26,8 +26,11 @@
 
 ## 构建与测试的组织
 
-- **单一入口：`./all.sh`**（仓库根）——有序跑：ncc 构建 boot1/boot2 → check/coverage/err/selftest/linktest →（默认含）selfhost 自举闭环；`--quick` 跳过自举、`--asan`/`--cross` 追加。脚本本身是单一真源，`all.sh` 只做编排与阶段汇总。
-- **为什么不用 xmake 编排**：本机 xmake(v3.0.9+HEAD, mingw) 的 target `on_build` 沙箱**不能执行外部命令**（实测 `os.run`/`os.execv`/`os.iorun` 为 no-op，`os.getcwd`/`pcall` 皆 nil），无法可靠驱动 ncc/tcc/bash 脚本链。故 selfhost 工作区的构建/测试用 shell 驱动，而非 xmake。
+- **`nob.nc`（语言原生驱动）**：效仿 nob.c 的"把构建写成程序"思路，用 **NihaoC 语言本身**编写构建/测试驱动，
+  经 `system()` 调用 ncc 与各 .sh 脚本，编排 build/test/quick/all/fixpoint。自举意义：`nob.nc` 可由 boot2 编译，
+  **也可由自举产物 boot3 编译**（已验证）——即"编译器编出的程序反过来构建测试编译器自身"。
+- **单一入口：`./all.sh`**（仓库根，shell 版等价驱动）——有序跑：ncc 构建 boot1/boot2 → check/coverage/err/selftest/linktest →（默认含）selfhost 自举闭环；`--quick` 跳过自举、`--asan`/`--cross` 追加。脚本本身是单一真源。
+- **为什么不用 xmake 编排**：本机 xmake(v3.0.9+HEAD, mingw) 的 target `on_build` 沙箱**不能执行外部命令**（实测 `os.run`/`os.execv`/`os.iorun` 为 no-op，`os.getcwd`/`pcall` 皆 nil）。故用 shell（all.sh）或 NihaoC 程序（nob.nc）驱动。
 - **ncc 自身仍用 xmake** 构建（原生 C 编译，走 xmake 工具链，不经 `on_build`，不受此限）。
 
 ## 变更记录
