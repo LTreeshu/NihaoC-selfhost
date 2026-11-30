@@ -4478,6 +4478,72 @@ func emit_type_def(kind i32, inbody i32) {
         c i32 = code_of(gi)
         if c == 0 { c = 4 }
         adv()
+        skip_nl()
+        if is_p("(") == 1 {
+            /* 函数指针成员：name void(args) ret → 输出 RET (*name)(args) */
+            fsv i32 = gi
+            fdp i32 = 1
+            adv()
+            while fdp > 0 {
+                if ck() == 8 { break }
+                if is_p("(") == 1 { fdp = fdp + 1 adv() continue }
+                if is_p(")") == 1 { fdp = fdp - 1 adv() continue }
+                adv()
+            }
+            skip_nl()
+            if is_kw("const") == 1 { adv() }
+            else if is_kw("flow") == 1 { adv() }
+            else if is_kw("static") == 1 { adv() }
+            else if is_kw("var") == 1 { adv() }
+            fpr i32 = code_of(gi)
+            if fpr == 0 { fpr = 12 }
+            gi = fsv
+            if fpr == 12 { eo("void* ") }
+            else if fpr == 11 { eo("char* ") }
+            else if fpr == 10 { eo("char ") }
+            else { ctype(fpr) espace() }
+            eo("(*")
+            etk(mt)
+            eo(")(")
+            fdp = 1
+            adv()
+            ffs i32 = 1
+            while fdp > 0 {
+                if ck() == 8 { break }
+                if is_p("(") == 1 { fdp = fdp + 1 adv() continue }
+                if is_p(")") == 1 { fdp = fdp - 1 adv() continue }
+                skip_nl()
+                if fdp == 1 {
+                    if ck() == 1 {
+                        fpc i32 = code_of(gi)
+                        if fpc > 0 { adv() }
+                        else { adv() skip_nl() fpc = code_of(gi) if fpc == 0 { fpc = 4 } adv() }
+                        fpd i32 = skip_dims()
+                        if ffs == 0 { eo(", ") }
+                        ffs = 0
+                        if fpc == 12 { eo("void*") }
+                        else if fpc == 11 { eo("char*") }
+                        else if fpc == 10 { if fpd > 0 { eo("char*") } else { eo("char") } }
+                        else { ctype(fpc) if fpd > 0 { eo("*") } }
+                        if is_p(",") == 1 { adv() }
+                        continue
+                    }
+                }
+                adv()
+            }
+            eo(")")
+            skip_nl()
+            if is_kw("const") == 1 { adv() }
+            else if is_kw("flow") == 1 { adv() }
+            else if is_kw("static") == 1 { adv() }
+            else if is_kw("var") == 1 { adv() }
+            if ck() == 1 { adv() }
+            if gskipdefs == 0 { mem_add(id, midx, mt, fpr, 1, -1, -1) }
+            midx = midx + 1
+            eo("; ")
+            skip_nl()
+            continue
+        }
         dstart i32 = gi
         d i32 = skip_dims()
         dend i32 = gi

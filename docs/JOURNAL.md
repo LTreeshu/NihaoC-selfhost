@@ -7,7 +7,7 @@
 
 - 参照：ncc **v0.2.3**（`NihaoC/ncc` 经 xmake 构建）。
 - 自举链：boot2 → boot3 → boot4 达 **byte-exact FIXPOINT**（b3.c ≡ b4.c）。
-- 门禁：pos **73/73**、err **36/36**、selftest **14/14**、LINKTEST **OK**、ASan **0 内存错误**。
+- 门禁：pos **73/73**、err **36/36**、selftest **15/15**、LINKTEST **OK**、ASan **0 内存错误**。
 - 方言版本：selfhost-grammar **0.2**。
 
 ## 2. 与上游 BNF 的差异登记
@@ -94,6 +94,12 @@ boot2 把 `link "NAME" [as] alias` 出成产物的 `#pragma comment(lib, "NAME")
 
 支持链式调用 `pick(0)(10)` 与嵌套 `flow pick(which i32) void(i32) i32`（fp 返回带自身形参）。boot2 在函数指针可用性上**已超出 ncc**——ncc 连 `pick(1)(10)` 都无法解析。
 验证：pos 73 / err 36 / selftest **14**（boot2/3/4 全 14/0，新增 `tests/fp_param.nc`、`tests/fp_return.nc`）/ **FIXPOINT OK**（b3.c≡b4.c）/ **ASan 0**（fp 程序内存干净）。boot.nc 自身不使用 fp 形参/返回 → 自举产物不受影响、不动点天然保持。
+
+### 2026-11-30 · 修复函数指针作结构体成员的静默错码（#4 排查所得）
+
+`emit_type_def` 的字段解析与形参同源缺陷：字段 `run void(i32) i32` 只吃 `void`、遇 `(` 时 `skip_dims()` 返回 0，导致 fp 的 `(...)ret` 内部 token 泄漏成多余字段——`Box struct { run void(i32) i32 }` 被静默出成 `typedef struct {void* run; int64_t i32; int64_t i32; ...}`（且 tcc 直接报错）。这是"出码但不可编译"的静默 bug。
+修复：字段类型 token 后紧跟 `(` → 前瞻求 fp 返回码，输出 `RET (*name)(args)`、`mem_add(...,fpr,1,...)` 登记为指针成员，并消费 fp 的返回类型 token。修复后 `b.run=twice; b.run(20)` 正确出 `typedef struct {int32_t (*run)(int32_t);}` 并运行得 40。这也是 #5（`Allocator struct { alloc fp; free fp }`）的前置能力。
+验证：pos 73 / err 36 / selftest **15**（boot2/3/4 全 15/0，新增 `tests/fp_member.nc`）/ **FIXPOINT OK** / ASan 0。
 
 ## 4. 变更记录
 
