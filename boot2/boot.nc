@@ -572,7 +572,7 @@ func code_of(i i32) i32 {
     if txt_eq(i, "Byte") == 1 { return 5 }
     id i32 = agg_find(i)
     if id >= 0 { return 20 + id }
-    al i32 = alias_resolve(i)
+    al i32 = alias_resolve(i, 0)
     if al > 0 { return al }
     return 0
 }
@@ -584,46 +584,51 @@ func code_of(i i32) i32 {
    把「每次 code_of 兜底全流扫描」降为「整源一次 O(n) 预扫 + O(gnt) 查表」。
    实测 boot.nc（无别名、几千个 fallback）：19.2s → 亚秒。 */
 func alias_precache() {
+    /* 稳定哨兵（gtn=-1，真实别名名 ≥1 不可撞；tk_kind(-1) 返回 8 → tok_eq 恒假）：
+       存在=已预扫；令牌流拼接后重跑本函数登记新别名（force 忽略哨兵）。 */
+    a9 void = gtn
+    b9 void = gtk2
+    sd i32 = 0 - 1
+    has i32 = 0
+    q i32 = 0
+    while q < gnt {
+        if a9.(i32[128])[q] == sd { has = 1 }
+        q = q + 1
+    }
+    if has == 0 {
+        if gnt < 127 {
+            a9.(i32[128])[gnt] = sd
+            b9.(i32[128])[gnt] = 100
+            gnt = gnt + 1
+        }
+    }
     j i32 = 0
     while j < gntk {
         if tk_kind(j) == 1 {
             if txt_eq(j, "alias") == 1 {
                 if j + 1 < gntk {
                     if tk_kind(j + 1) == 1 {
-                        alias_resolve(j + 1)
+                        alias_resolve(j + 1, 1)
                     }
                 }
             }
         }
         j = j + 1
     }
-    /* 哨兵：名字 token 用 gntk-1（真实别名名不可能在此：`alias N = T` 的 N ≤ gntk-3），
-       gtk2=100 恰为 100+0（真实条目只登记 tc>0 即 ≥101），双重不可撞。 */
-    if gnt < 127 {
-        if gntk > 0 {
-            a9 void = gtn
-            b9 void = gtk2
-            a9.(i32[128])[gnt] = gntk - 1
-            b9.(i32[128])[gnt] = 100
-            gnt = gnt + 1
-        }
-    }
 }
 
-func alias_resolve(i i32) i32 {
+func alias_resolve(i i32, force i32) i32 {
     if tk_kind(i) != 1 { return 0 }
-    /* 惰性缓存（#3 性能）：复用 gtn/gtk2（gtk2≥100=别名条目，值-100=目标码；agg_find 跳过）。
-       零新增全局；use_module 回滚 gnt 时缓存随源缓冲一并失效，无跨缓冲悬挂。
-       实测：boot.nc 编译 19.2s → 亚秒（全量扫描曾占 97%）。 */
+    /* 惰性缓存（#3）：gtn/gtk2（gtk2≥100=别名条目，值-100=目标码；agg_find 跳过）。
+       零新增全局。哨兵 gtn=-1：已预扫则未命中即不存在 → 跳过全量扫描；
+       force=1（预扫/拼接后重扫）忽略哨兵。 */
     a2 void = gtn
     b2 void = gtk2
     m i32 = 0
     seen i32 = 0
     while m < gnt {
         if b2.(i32[128])[m] >= 100 {
-            /* 哨兵条目（alias_precache 末尾登记，名字 token = gntk-1）：源已预扫，
-               未命中即不存在该别名 → 跳过全量扫描（等价：预扫已判定全部可解析性） */
-            if a2.(i32[128])[m] == gntk - 1 {
+            if a2.(i32[128])[m] == 0 - 1 {
                 seen = 1
             } else {
                 if tok_eq(a2.(i32[128])[m], i) == 1 { return b2.(i32[128])[m] - 100 }
@@ -631,7 +636,9 @@ func alias_resolve(i i32) i32 {
         }
         m = m + 1
     }
-    if seen == 1 { return 0 }
+    if seen == 1 {
+        if force == 0 { return 0 }
+    }
     j i32 = 0
     while j < gntk {
         if tk_kind(j) == 1 {
@@ -2924,12 +2931,22 @@ func stmt() {
         }
     }
     frx i32 = 0 - 1
+    /* 显式释放注销所有权：free(x) 与 stdlib 的 release(x) 同等对待 */
     if txt_eq(stx, "free") == 1 {
         if tk_kind(stx + 1) == 6 {
             if txt_eq(stx + 1, "(") == 1 {
                 if tk_kind(stx + 2) == 1 { frx = stx + 2 }
             }
         }
+    }
+    if frx < 0 {
+    if txt_eq(stx, "release") == 1 {
+        if tk_kind(stx + 1) == 6 {
+            if txt_eq(stx + 1, "(") == 1 {
+                if tk_kind(stx + 2) == 1 { frx = stx + 2 }
+            }
+        }
+    }
     }
     expr_assign()
     if tk_kind(stx) == 1 {
@@ -4636,9 +4653,11 @@ func emit_type_def(kind i32, inbody i32) {
             else if is_kw("static") == 1 { adv() }
             else if is_kw("var") == 1 { adv() }
             fpr i32 = code_of(gi)
+            fhr i32 = 0
+            if fpr > 0 { fhr = 1 }
             if fpr == 0 { fpr = 12 }
             gi = fsv
-            if fpr == 12 { eo("void* ") }
+            if fpr == 12 { if fhr == 1 { eo("void* ") } else { eo("void ") } }
             else if fpr == 11 { eo("char* ") }
             else if fpr == 10 { eo("char ") }
             else { ctype(fpr) espace() }
@@ -4760,6 +4779,7 @@ func emit_func(haskw i32) {
     rcode i32 = 12
     isfpret i32 = 0
     innerret i32 = 0
+    irhr i32 = 0
     fpargpos i32 = 0
     /* 参数：先把参数区文本收集到临时区，再输出 */
     mark i32 = goutn
@@ -4799,11 +4819,13 @@ func emit_func(haskw i32) {
             else if is_kw("static") == 1 { adv() }
             else if is_kw("var") == 1 { adv() }
             fpret i32 = code_of(gi)
+            fphr i32 = 0
+            if fpret > 0 { fphr = 1 }
             if fpret == 0 { fpret = 12 }
             gi = savegi
             if first == 0 { eo(", ") }
             first = 0
-            if fpret == 12 { eo("void* ") }
+            if fpret == 12 { if fphr == 1 { eo("void* ") } else { eo("void ") } }
             else if fpret == 11 { eo("char* ") }
             else if fpret == 10 { eo("char ") }
             else { ctype(fpret) espace() }
@@ -4895,6 +4917,7 @@ func emit_func(haskw i32) {
             else if is_kw("static") == 1 { adv() }
             else if is_kw("var") == 1 { adv() }
             innerret = code_of(gi)
+            if innerret > 0 { irhr = 1 }
             if innerret == 0 { innerret = 12 }
             if ck() == 1 { adv() }
         } else {
@@ -4914,7 +4937,7 @@ func emit_func(haskw i32) {
     goutn = mark
     if isfpret == 1 {
         /* 函数指针返回：INNERRET (*name)(ownargs)(innerargs) */
-        if innerret == 12 { eo("void* ") }
+        if innerret == 12 { if irhr == 1 { eo("void* ") } else { eo("void ") } }
         else if innerret == 11 { eo("char* ") }
         else if innerret == 10 { eo("char ") }
         else { ctype(innerret) espace() }
@@ -5086,11 +5109,13 @@ func emit_protos() {
                                     else if is_kw("static") == 1 { adv() }
                                     else if is_kw("var") == 1 { adv() }
                                     fpret i32 = code_of(gi)
+                                    pfhr i32 = 0
+                                    if fpret > 0 { pfhr = 1 }
                                     if fpret == 0 { fpret = 12 }
                                     gi = savegi
                                     if first == 0 { eo(", ") }
                                     first = 0
-                                    if fpret == 12 { eo("void*") }
+                                    if fpret == 12 { if pfhr == 1 { eo("void*") } else { eo("void") } }
                                     else if fpret == 11 { eo("char*") }
                                     else if fpret == 10 { eo("char") }
                                     else { ctype(fpret) }
@@ -5173,6 +5198,7 @@ func emit_protos() {
                 skip_nl()
                 prc_isfp i32 = 0
                 prc_innerret i32 = 0
+                prhr i32 = 0
                 prc_fpargpos i32 = 0
                 if is_p("(") == 1 {
                     prc_isfp = 1
@@ -5191,12 +5217,13 @@ func emit_protos() {
                     else if is_kw("static") == 1 { adv() }
                     else if is_kw("var") == 1 { adv() }
                     prc_innerret = code_of(gi)
+                    if prc_innerret > 0 { prhr = 1 }
                     if prc_innerret == 0 { prc_innerret = 12 }
                     if ck() == 1 { adv() }
                 }
                 /* 先写返回类型 + 名字，再回放参数类型 */
                 if prc_isfp == 1 {
-                    if prc_innerret == 12 { eo("void* ") }
+                    if prc_innerret == 12 { if prhr == 1 { eo("void* ") } else { eo("void ") } }
                     else if prc_innerret == 11 { eo("char* ") }
                     else if prc_innerret == 10 { eo("char ") }
                     else { ctype(prc_innerret) espace() }
@@ -5263,6 +5290,7 @@ func emit_protos() {
 
 /* use NAME[.NAME]：把模块源文件当作同一输出里的顶层声明内联（单层） */
 func use_module() {
+    use_start i32 = gi
     adv()
     /* 组路径：<BOOT_INC>/a/b.nc */
     path char[256]
@@ -5280,6 +5308,7 @@ func use_module() {
         path[pi] = 47
         pi = pi + 1
     }
+    rel0 i32 = pi
     while ck() == 1 {
         st i32 = tk_st(gi)
         n i32 = tk_ln(gi)
@@ -5310,44 +5339,124 @@ func use_module() {
     }
     f void = fopen(path, "rb")
     if f == 0 {
+        /* 兜底：stdlib/<相对路径>.nc —— 标准库随仓库走，无需设 BOOT_INC */
+        fb char[256]
+        fb[0] = 115
+        fb[1] = 116
+        fb[2] = 100
+        fb[3] = 108
+        fb[4] = 105
+        fb[5] = 98
+        fb[6] = 47
+        fb2 i32 = 7
+        i2 i32 = rel0
+        while i2 < pi {
+            if fb2 < 240 {
+                fb[fb2] = path[i2]
+                fb2 = fb2 + 1
+            }
+            i2 = i2 + 1
+        }
+        if fb2 < 244 {
+            fb[fb2] = 46
+            fb[fb2 + 1] = 110
+            fb[fb2 + 2] = 99
+            fb[fb2 + 3] = 0
+        }
+        f = fopen(fb, "rb")
+    }
+    if f == 0 {
         /* 找不到模块（如 stdio）：当作空导入 */
         skip_line()
         return
     }
+    /* #5-B：令牌流拼接式内联——把模块源码追加到主源缓冲尾部、模块令牌插入主令牌流
+       当前位置，然后交回外层 top() 循环自然处理。模块符号登记在主缓冲索引上，
+       天然持久（替代旧的"换缓冲+回滚符号表"，修掉内联模块类型/符号对主源不可见）。 */
     save_src i64 = gsrc
     save_len i32 = gsrcn
     save_tk i64 = gtk
     save_ntk i32 = gntk
-    save_gi i32 = gi
-    save_gn i32 = gn
-    save_nt2 i32 = gnt
-    save_mc i32 = gmc
     gsrc = gmsrc
     gtk = gmtk
     gntk = 0
     gsrcn = fread(gmsrc, 1, 524287, f)
     fclose(f)
     lex()
+    m i32 = gntk
+    if m > 0 {
+        if tk_kind(m - 1) == 8 { m = m - 1 }   /* 剔除 lex 追加的 EOF 令牌 */
+    }
+    mlen i32 = gsrcn
+    gsrc = save_src
+    gtk = save_tk
+    gsrcn = save_len
+    gntk = save_ntk
+    name_end i32 = gi
+    /* 容量守卫：不足则按空导入跳过（gi 已越过 use 行，安全） */
+    if m <= 0 { return }
+    if gsrcn + mlen + 2 > 524286 { return }
+    /* 规避 emit_if 条件解析的潜伏缺陷：条件不能以括号开头再接运算符 */
+    need i32 = (gntk + m + 1) * 3 + 2
+    if need > 1048576 { return }
+    /* 1) 源码追加 */
+    soff i32 = gsrcn
+    s1 void = gsrc
+    s0 void = gmsrc
+    ci i32 = 0
+    while ci < mlen {
+        s1.(i8[524288])[soff + ci] = s0.(i8[524288])[ci]
+        ci = ci + 1
+    }
+    s1.(i8[524288])[soff + mlen] = 10
+    gsrcn = soff + mlen + 1
+    /* 2) 主令牌流自 gi 后移 m */
+    t void = gtk
+    tm void = gmtk
+    j i32 = gntk - 1
+    while j >= gi {
+        t.(i32[1048576])[(j + m) * 3] = t.(i32[1048576])[j * 3]
+        t.(i32[1048576])[(j + m) * 3 + 1] = t.(i32[1048576])[j * 3 + 1]
+        t.(i32[1048576])[(j + m) * 3 + 2] = t.(i32[1048576])[j * 3 + 2]
+        j = j - 1
+    }
+    /* 3) 模块令牌拷入，st 平移到主源新段 */
+    ci = 0
+    while ci < m {
+        t.(i32[1048576])[(gi + ci) * 3] = tm.(i32[1048576])[ci * 3]
+        t.(i32[1048576])[(gi + ci) * 3 + 1] = tm.(i32[1048576])[ci * 3 + 1] + soff
+        t.(i32[1048576])[(gi + ci) * 3 + 2] = tm.(i32[1048576])[ci * 3 + 2]
+        ci = ci + 1
+    }
+    gntk = gntk + m
+    /* use 行令牌标记为换行：主趟不再二次展开 */
+    mk1 void = gtk
+    k9b i32 = use_start
+    while k9b < name_end {
+        mk1.(i32[1048576])[k9b * 3] = 7
+        k9b = k9b + 1
+    }
+    alias_precache()
+}
+
+/* 预扫展开：在 pre_aggs/emit_typedefs 之前把所有 use 的模块令牌拼接进主流，
+   使模块的类型定义/原型/符号与主源同批被预扫处理（#5-B 关键）。 */
+func expand_uses() {
     gi = 0
     while ck() != 8 {
-        top()
-        eol()
+        if is_kw("use") == 1 {
+            use_module()
+            continue
+        }
+        adv()
     }
-    gsrc = save_src
-    gsrcn = save_len
-    gtk = save_tk
-    gntk = save_ntk
-    gi = save_gi
-    gn = save_gn
-    gnt = save_nt2
-    gmc = save_mc
 }
 
 func top() {
     skip_nl()
     if ck() == 8 { return }
     if is_kw("module") == 1 { skip_line() return }
-    if is_kw("use") == 1 { use_module() return }
+    if is_kw("use") == 1 { skip_line() return }
     if is_kw("link") == 1 {
         /* link "NAME" [as] alias → 出 #pragma comment(lib, "NAME")
          * tcc 据此在链接期引入该库（file-scope pragma 在产物任意位置均生效，实测验证）；
@@ -5577,6 +5686,8 @@ func main() {
     eo("void __nihao_release(void* p) { __nihao_cur_free(p); }\n")
     eo("void __nihao_set_allocator(void* (*a)(long long), void (*f)(void*)) { __nihao_cur_alloc = a; __nihao_cur_free = f; }\n")
     eo("static void __nihao_init(void);\n\n")
+    expand_uses()
+    gi = 0
     pre_aggs()
     alias_precache()
     emit_typedefs()

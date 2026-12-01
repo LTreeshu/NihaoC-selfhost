@@ -7,7 +7,7 @@
 
 - 参照：ncc **v0.2.3**（`NihaoC/ncc` 经 xmake 构建）。
 - 自举链：boot2 → boot3 → boot4 达 **byte-exact FIXPOINT**（b3.c ≡ b4.c）。
-- 门禁：pos **73/73**、err **36/36**、selftest **18/18**、LINKTEST **OK**、ASan **0 内存错误**。
+- 门禁：pos **73/73**、err **36/36**、selftest **19/19**、LINKTEST **OK**、ASan **0 内存错误**。
 - 方言版本：selfhost-grammar **0.2**。
 
 ## 2. 与上游 BNF 的差异登记
@@ -23,6 +23,7 @@ selfhost 方言独立于上游 `NihaoC/docs/BNF.md`（v2.11）演进，已领先
 | `u64` | §3 | **已实现**（按 int64_t 存储） |
 | 函数指针作形参/返回 | §3/§7（ncc 连链式调用都拒） | **已实现**（定义+原型两路，含链式调用、嵌套返回） |
 | malloc 走可重映射分配器 | §11（上游 malloc 直连 libc） | **已实现（#5-A）**：malloc/free 全走 `__nihao_allocate/release`，可 `__nihao_set_allocator` 重映射 |
+| 纯 NihaoC stdlib（use std） | §11（上游无 stdlib 实体） | **已实现（#5-B）**：令牌流拼接使模块类型/符号持久可见；`stdlib/alloc.nc` 提供 Allocator 类型化门面 |
 | 类型名值位置诊断 | — | **已实现**（对齐 ncc，消除 `Type{...}` 静默错值） |
 
 ## 3. S4 开发日志
@@ -140,7 +141,22 @@ boot2 把 `link "NAME" [as] alias` 出成产物的 `#pragma comment(lib, "NAME")
 结果：boot.nc 编译 **19.2s → 0.41s（47×）**；selfhost 全程同步大幅提速。
 验证：pos 73 / err 36 / selftest **18**（boot2/3/4 全 18/0）/ LINKTEST OK / **FIXPOINT OK** / 产物 b3.c 含 11 处 `fprintf(stderr, "错误…`、boot3 诊断实测走 stderr。
 
+### 2026-12-02 · #5-B：模块系统重构（令牌流拼接）+ 纯 NihaoC stdlib
+
+**设计**：`use_module` 从"换缓冲+回滚符号表"改为**令牌流拼接**——模块源码追加到主源缓冲尾部、模块令牌（剔除 EOF）插入主令牌流当前位置、`st` 平移；新增 `expand_uses()` 预扫（在 `pre_aggs`/`emit_typedefs` 之前展开全部 `use`，嵌套 use 自然递归；已展开的 use 行标记为换行防二次拼接）。模块的类型定义/原型/符号与主源**同批预扫、同一缓冲**，`Allocator` 等类型对主源直接可见——修掉"内联模块符号不持久"的结构缺陷。另加 `stdlib/` 兜底搜索路径（BOOT_INC 找不到时试 `stdlib/<name>.nc`）。
+
+**交付**：`stdlib/alloc.nc`（`Allocator` 记录类型 + `set_allocator`/`set_allocator_fn` + `allocate/release` + `system_allocator`）与 `stdlib/std.nc`（`use std` 入口）。demo 主源声明 `a Allocator`、装自定义计数分配器，`malloc/allocate/free/release` 全链路走自定义 → `cnt=2/cnt=0` ✓；boot3 编译同程序一致。
+
+**排查揪出两个潜伏缺陷**：
+1. **`emit_if` 条件解析**：条件以括号开头再接运算符（`if (a+b)*3+2 > 10`）提前停在 `)`，产出坏 C 且解析级联错位（自编译报"i32 当值用"即此连锁）。本次在拼接守卫里规避（先算入临时变量）；**emit_if 本体缺陷留作后续修复**。
+2. **块内声明跨块使用**：`irhr/prhr` 声明在 `if` 块内、用在块外，boot2 生成的 C 按块作用域报 undeclared。提升到函数顶部。
+另修：`release(x)` 与 `free(x)` 同等注销所有权（防双释放崩溃）；fp"无返回类型"（`void(void)`）在形参/返回/字段五站点统一按 hasret 出 `void`/`void*`。
+
+验证：pos 73 / err 36 / selftest **19**（boot2/3/4 全 19/0，新增 `tests/nihao_stdlib.nc`）/ LINKTEST OK / **FIXPOINT OK** / boot.nc 编译保持 375ms / stderr 路由不受影响。
+
 ## 4. 变更记录
+
+- **selfhost-grammar 0.5（2026-12-02）**：#5-B 模块系统令牌流拼接 + `use std` 纯 NihaoC stdlib（alloc.nc）；修 release 注销、fp hasret 五站点；记录 emit_if 括号条件潜伏缺陷。
 
 - **selfhost-grammar 0.4（2026-11-30）**：#2 产物诊断流改走 stderr（boot.nc 保持 print，boot2 出码按「错误」前缀分流）；#3 别名解析惰性缓存+预扫+哨兵（boot.nc 编译 47×）。
 
@@ -162,3 +178,4 @@ boot2 把 `link "NAME" [as] alias` 出成产物的 `#pragma comment(lib, "NAME")
 | `v0.3.0-selfhost` | 函数指针作形参/返回值（含链式调用、嵌套返回），超出 ncc |
 | `v0.3.1-selfhost` | #5-A：malloc/free 全走可重映射 stdlib 分配器（C-preamble） |
 | `v0.3.2-selfhost` | #2 产物诊断走 stderr + #3 别名预扫缓存（编译 47×） |
+| `v0.3.3-selfhost` | #5-B 模块令牌流拼接 + 纯 NihaoC stdlib（use std / Allocator / set_allocator） |

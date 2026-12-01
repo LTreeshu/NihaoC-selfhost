@@ -98,7 +98,7 @@ flow nm Named = { "x" }
 | 构造 | 说明 |
 |---|---|
 | `module 名` | 记录/跳过 |
-| `use 名{.名}` | 模块内联进同一编译；找不到（如 stdio）当空导入 |
+| `use 名{.名}` | 令牌流拼接内联（#5-B）：模块的类型/函数/符号与主源同批预扫、持久可见；找不到（如 stdio）当空导入。`use std` 引入 stdlib 分配器门面 |
 | `func` 函数定义 | 见 §7 |
 | `struct`/`union`/`enum` | 见 §3.2 |
 | `alias` | 见 §3.3 |
@@ -318,7 +318,20 @@ func main() {
 }
 ```
 
-> 尺寸参数用 `long long`，与 NihaoC `i64` 精确匹配。纯 NihaoC 形式的 `Allocator` 记录类型 + `use std` 模块尚待模块系统持久化重构。
+> 尺寸参数用 `long long`，与 NihaoC `i64` 精确匹配。**#5-B** 起另有纯 NihaoC 门面：`use std` 引入 `stdlib/alloc.nc` 的 `Allocator` 记录类型与 `set_allocator(al)` / `allocate` / `release`：
+
+```
+use std
+func main() {
+    a Allocator
+    a.name = "arena"
+    a.alloc = my_a
+    a.freef = my_f
+    set_allocator(a)   // 之后 malloc/free 均走 my_a/my_f
+    flow p void = allocate(64)
+    release(p)
+}
+```
 
 
 ```
