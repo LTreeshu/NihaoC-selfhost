@@ -149,15 +149,16 @@ SELFHOST OK
 ```
 $ ./selftest.sh            # 用 boot2
 $ ./selftest.sh ./boot3.exe  # 用自举产物
-自举回归（boot2.exe）：OK 17 / FAIL 0 / SKIP 0
+自举回归（boot2.exe）：OK 18 / FAIL 0 / SKIP 0
 ```
 
-当前 17 份：`array_param`、`struct_value_return`、`struct_array_param`、`free_heap`、
+当前 18 份：`array_param`、`struct_value_return`、`struct_array_param`、`free_heap`、
 `agg_array_member`、`brace_newline`、`u64_type`、`flow_transfer`、`flow_rebind`、
 `flow_return_recv`、`flow_early_return`、`alias_type`（通用类型别名）、
-`fp_param`、`fp_return`（函数指针作形参/返回值，含链式调用 `pick(0)(10)` 与嵌套返回——ncc 连此都无法解析）、
-`fp_member`（函数指针作结构体成员）、`fp_voidret`（fp 的 void 返回映射为指针），以及 `multivar_flow`（多变量声明初值登记所有权 + malloc 初始化出码）。
-在 ncc v0.2.3 下，boot2 / boot3 / boot4 三个编译器均 `OK 17 / FAIL 0`。其中 `array_param` 等曾暴露真实缺陷——
+`fp_param`、`fp_return`（函数指针作形参/返回值，含链式调用与嵌套返回）、
+`fp_member`（fp 作结构体成员）、`fp_voidret`（fp 的 void 返回映射为指针）、
+`multivar_flow`（多变量声明初值登记所有权）、以及 `alloc_remap`（malloc/free 全走可重映射 stdlib 分配器）。
+在 ncc v0.2.3 下，boot2 / boot3 / boot4 三个编译器均 `OK 18 / FAIL 0`。其中 `array_param` 等曾暴露真实缺陷——
 `emit_protos()` 生成原型时丢掉数组后缀，定义处是 `int32_t a[]`、原型是 `int32_t`，
 tcc 报 `incompatible types for redefinition`，且**编译器本身不报错**（静默产出不可编译的 C）。
 修法是原型侧把 `pd > 0` 的类型衰减成 `T*`。
@@ -234,8 +235,8 @@ N0 是 NihaoC 的极小子集（`func` / 声明 / 赋值 / `if-else` / `while` /
 | 文件读 / 写 | ✅ | `fopen/fread/fwrite/fclose` 走「未知标识符→外部符号」，tcc 连 libc |
 | `getenv` | ✅ | 取输入/输出路径靠它（`BOOT_IN` / `BOOT_OUT`） |
 | `main` 带参 | ✅ | `func main(argc i32, argv void)` 可编译、`argc` 真实传入；取字符串走 `argv.(void[N])[i]`（直接 `argv[i]` 仍按泛型指针拒收，需先 `.(T)`） |
-| `malloc(类型[N])` | ✅ | 大缓冲必须走堆（栈帧上限 6000 字节） |
-| `free` | ✅ | `free(p)` 正常生成并链接 libc `free`（`p` 为 `void*`）。语言层仍无 auto-free，不自动释放 |
+| `malloc(类型[N])` | ✅ | 大缓冲必须走堆（栈帧上限 6000 字节）；**现全走可重映射 stdlib 分配器** `__nihao_allocate`（2026-11-30，#5-A） |
+| `free` | ✅ | 走分配器的 `__nihao_release`（默认 C free，可 `__nihao_set_allocator` 重映射）；语言层仍无 auto-free 之外的回收 |
 | 全局标量 `var g i32` | ✅ | 编译器状态用它；**全局数组/聚合不支持**，缓冲地址存 `i64` 再取回 |
 | 数组形参 | ✅ | `func f(a i32[])` / `S arr[]` 可用（2026-11-24 修：原型按指针衰减）；仅限一维，源侧既有代码仍用 `void*` 写法 |
 | `void*` + 数组后缀寻址 | ✅ | `p.(i8[65536])[i]` |

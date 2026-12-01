@@ -51,3 +51,8 @@
 ## 4. 下一轮
 
 **下一轮做什么由用户指定。** 本文件不再自行新增"待实现语法"条目；§2 仅作审计观察记录，不代表要落地。
+
+### 内存/分配器进度
+
+- **#5-A（已完成 2026-11-30）**：malloc/free 全走可重映射的 stdlib 分配器层（C-preamble：`__nihao_allocate/release/set_allocator`，默认 C malloc/free）。`tests/alloc_remap.nc` 锁重映射行为。
+- **#5-B（待办）**：纯 NihaoC 形式的 `Allocator` 记录类型 + `use std` 模块 —— 受阻于 `use_module` 内联后回滚符号表（模块符号名指向模块 token 缓冲）。需先做**模块系统持久化重构**（符号名持久存储），属架构级、FIXPOINT 敏感，需独立一轮。

@@ -1642,6 +1642,11 @@ func expr_primary() {
         if txt_eq(gi, "offsetof") == 1 { emit_offsetof() return }
         if txt_eq(gi, "len") == 1 { emit_len() return }
         if txt_eq(gi, "malloc") == 1 { emit_malloc() return }
+        if txt_eq(gi, "free") == 1 {
+            if tk_kind(gi + 1) == 6 {
+                if txt_eq(gi + 1, "(") == 1 { emit_free() return }
+            }
+        }
         if txt_eq(gi, "print") == 1 { emit_print() return }
         if txt_eq(gi, "structof") == 1 { emit_ownerof(1) return }
         if txt_eq(gi, "holdof") == 1 { emit_ownerof(2) return }
@@ -2016,7 +2021,7 @@ func emit_malloc() {
     need_p("(")
     skip_nl()
     c i32 = code_of(gi)
-    eo("malloc(")
+    eo("__nihao_allocate(")
     cnt i32 = 0
     if c > 0 {
         adv()
@@ -2041,6 +2046,17 @@ func emit_malloc() {
     }
     eo(")")
     need_p(")")
+}
+
+/* free(x) → 走 stdlib 分配器的 __nihao_release（默认 C free，重映射后走自定义 free） */
+func emit_free() {
+    adv()
+    need_p("(")
+    eo("__nihao_release(")
+    skip_nl()
+    expr_assign()
+    need_p(")")
+    eo(")")
 }
 
 /* print：首实参是字符串字面量 → printf 直通；否则 → printf("%lld\n", (long long)e) */
@@ -2464,7 +2480,7 @@ func emit_scope_frees(gn0 i32, keep i32) {
                 stb.(i32[512])[k9] = 0
             }
             nm9 void = gnames
-            eo("free((void*)")
+            eo("__nihao_release((void*)")
             etk(nm9.(i32[512])[k9])
             eo("); ")
         }
@@ -5470,6 +5486,14 @@ func main() {
     gi = 0
     eo("#include <stdio.h>\n#include <stdint.h>\n#include <stddef.h>\n#include <stdlib.h>\n#include <string.h>\n\n")
     eo("static char* __nihao_strdup(const char* s) { size_t n = strlen(s) + 1; char* p = (char*)malloc(n); if (p != 0) memcpy(p, s, n); return p; }\n")
+    /* stdlib 分配器层：malloc/free 全走这里，默认为 C 运行时，可 __nihao_set_allocator 重映射 */
+    eo("void* __nihao_sys_alloc(long long n) { return malloc((size_t)n); }\n")
+    eo("void __nihao_sys_free(void* p) { free(p); }\n")
+    eo("static void* (*__nihao_cur_alloc)(long long) = __nihao_sys_alloc;\n")
+    eo("static void (*__nihao_cur_free)(void*) = __nihao_sys_free;\n")
+    eo("void* __nihao_allocate(long long n) { return __nihao_cur_alloc(n); }\n")
+    eo("void __nihao_release(void* p) { __nihao_cur_free(p); }\n")
+    eo("void __nihao_set_allocator(void* (*a)(long long), void (*f)(void*)) { __nihao_cur_alloc = a; __nihao_cur_free = f; }\n")
     eo("static void __nihao_init(void);\n\n")
     pre_aggs()
     emit_typedefs()

@@ -291,10 +291,35 @@ func main() {
 | 字符串字面量 / `&x` / 聚合初值 | 不 free |
 | 已把所有权转移出去的源 | 不 free（接收方 free，防双释放） |
 
-- **块/函数退出**：对区间内状态 3 的符号生成 `free((void*)x)`（块退出清状态；`return` 路径不清，保证每条运行路径恰释放一次）。
-- **提前 return**：把 return 重构为 `{ T __nrv = (expr); free(...); return __nrv; }`——先求值后释放，杜绝 `return p.(T)` 的 UAF。
-- **整变量重绑定** `p = rhs`：按新右值重判来源；非 malloc → 不再 free。
-- **显式 `free(x)`**：注销所有权，防退出双释放。
+- **块/函数退出**：对区间内状态 3 的符号生成 `__nihao_release((void*)x)`（块退出清状态；`return` 路径不清，保证每条运行路径恰释放一次）。
+- **提前 return**：把 return 重构为 `{ T __nrv = (expr); __nihao_release(...); return __nrv; }`——先求值后释放，杜绝 `return p.(T)` 的 UAF。
+- **整变量重绑定** `p = rhs`：按新右值重判来源；非 malloc → 不再 release。
+- **显式 `free(x)`**：注销所有权，防退出双释放；出码走 `__nihao_release(x)`。
+
+### 8.4 stdlib 分配器层（可重映射）
+
+所有堆分配/释放统一走一个分配器层（运行时 preamble 提供），默认为 C `malloc/free`，可整体重映射为自定义分配器：
+
+| 入口 | 作用 |
+|---|---|
+| `__nihao_allocate(long long n)` | 分配 n 字节，走当前分配器；`malloc(T[size])` 编译为它 |
+| `__nihao_release(void* p)` | 释放，走当前分配器的 free；自动释放与显式 `free(x)` 都走它 |
+| `__nihao_set_allocator(alloc_fn, free_fn)` | 重映射：装入自定义 `(long long)->void*` 与 `(void*)->void` |
+| `__nihao_sys_alloc / __nihao_sys_free` | 默认（C malloc/free），自定义分配器可委托它 |
+
+```
+flow alloc_count i32 = 0
+flow my_alloc(size i64) void { alloc_count = alloc_count + 1; return __nihao_sys_alloc(size) }
+func my_free(p void) { alloc_count = alloc_count - 1; __nihao_sys_free(p) }
+func main() {
+    __nihao_set_allocator(my_alloc, my_free)   // 之后 malloc/free 都走计数分配器
+    flow p void = malloc(i8[32])               // → __nihao_allocate(32) → my_alloc
+    free(p)                                    // → __nihao_release(p) → my_free
+}
+```
+
+> 尺寸参数用 `long long`，与 NihaoC `i64` 精确匹配。纯 NihaoC 形式的 `Allocator` 记录类型 + `use std` 模块尚待模块系统持久化重构。
+
 
 ```
 func demo() {

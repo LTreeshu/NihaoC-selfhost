@@ -7,7 +7,7 @@
 
 - 参照：ncc **v0.2.3**（`NihaoC/ncc` 经 xmake 构建）。
 - 自举链：boot2 → boot3 → boot4 达 **byte-exact FIXPOINT**（b3.c ≡ b4.c）。
-- 门禁：pos **73/73**、err **36/36**、selftest **17/17**、LINKTEST **OK**、ASan **0 内存错误**。
+- 门禁：pos **73/73**、err **36/36**、selftest **18/18**、LINKTEST **OK**、ASan **0 内存错误**。
 - 方言版本：selfhost-grammar **0.2**。
 
 ## 2. 与上游 BNF 的差异登记
@@ -22,6 +22,7 @@ selfhost 方言独立于上游 `NihaoC/docs/BNF.md`（v2.11）演进，已领先
 | flow 自动释放 | §11.1/§12.1（上游未落地） | **已实现** |
 | `u64` | §3 | **已实现**（按 int64_t 存储） |
 | 函数指针作形参/返回 | §3/§7（ncc 连链式调用都拒） | **已实现**（定义+原型两路，含链式调用、嵌套返回） |
+| malloc 走可重映射分配器 | §11（上游 malloc 直连 libc） | **已实现（#5-A）**：malloc/free 全走 `__nihao_allocate/release`，可 `__nihao_set_allocator` 重映射 |
 | 类型名值位置诊断 | — | **已实现**（对齐 ncc，消除 `Type{...}` 静默错值） |
 
 ## 3. S4 开发日志
@@ -121,6 +122,16 @@ boot2 把 `link "NAME" [as] alias` 出成产物的 `#pragma comment(lib, "NAME")
 修复：区分"显式 void 返回"（→ `void*`）与"无返回类型 token"（→ C `void`）——用 `hasret = code_of(gi) > 0` 判定，仅在有返回类型 token 时才 adv，避免误吞后续 `,`/`)`。修复后 `void* (*f)(int32_t)` 正确，运行得 99 无警告。
 验证：pos 73 / err 36 / selftest **17**（boot2/3/4 全 17/0，新增 `tests/fp_voidret.nc`）/ **FIXPOINT OK** / ASan 0。boot.nc 不用 fp-void-返回 → 不动点保持。
 
+### 2026-11-30 · #5-A：malloc 全走可重映射的 stdlib 分配器（C-preamble 形式）
+
+按用户选定的 #5-A 路线，把内存分配统一收口到一个**可重映射的分配器层**，以 C 运行时 preamble 形式始终随产物发出（避开"独立 NihaoC 模块"所需的模块系统重构，后者仍待 #5-B）。
+- **分配器层**（preamble）：`__nihao_sys_alloc/sys_free`（包 C malloc/free，非 static，用户可调用以委托默认）、`__nihao_cur_alloc/cur_free`（当前分配器函数指针，默认 = sys）、`__nihao_allocate/release`（分配/释放入口）、`__nihao_set_allocator(alloc_fn, free_fn)`（重映射）。尺寸参数用 `long long`，使 NihaoC `i64` 签名精确匹配（避免 clang 的 size_t 有符号性报错）。
+- **接入**：`emit_malloc` 的 `malloc(` → `__nihao_allocate(`；`emit_scope_frees` 的 `free((void*)` → `__nihao_release((void*)`；新增 `free` 内建派发 → `emit_free` 出 `__nihao_release(`（仅当 `free` 后跟 `(` 时，变量名 `free` 仍走外部符号）。于是**编译器生成的每次分配/释放都走当前分配器**，`set_allocator` 后自定义分配器与自定义 free 同时生效。
+- **验证重映射生效**：`tests/alloc_remap.nc` 装一个计数分配器，两次 malloc → count=2，两次 free → count=0，证明自定义 alloc/free 均被调用；boot3/boot4 编译同程序结果一致。
+- **FIXPOINT 安全**：boot.nc 自身 40 处 malloc 现出 `__nihao_allocate`，但 boot2/boot3 编译同一份 boot.nc → b3.c ≡ b4.c（确定性）。boot.nc 不自行调用 `free`（仅作为输出字符串），无额外影响。
+验证：pos 73 / err 36 / selftest **18**（boot2/3/4 全 18/0，新增 `tests/alloc_remap.nc`）/ **FIXPOINT OK** / ASan 0（remap 程序 clang ASan 无内存错误）。
+遗留：纯 NihaoC 形式的 `Allocator` 类型 + `use std` 仍待模块系统持久化重构（#5-B）。
+
 ## 4. 变更记录
 
 - **selfhost-grammar 0.3（2026-11-29）**：实现函数指针作形参/返回值（定义+原型两路，含链式调用与嵌套返回），消除静默错码；boot2 在函数指针可用性上超出 ncc。
@@ -139,3 +150,4 @@ boot2 把 `link "NAME" [as] alias` 出成产物的 `#pragma comment(lib, "NAME")
 | `v0.2.8-selfhost` | 移除 `linkas`、建立独立文档目录 |
 | `v0.2.9-selfhost` | 实现 `link` 完整语法 |
 | `v0.3.0-selfhost` | 函数指针作形参/返回值（含链式调用、嵌套返回），超出 ncc |
+| `v0.3.1-selfhost` | #5-A：malloc/free 全走可重映射 stdlib 分配器（C-preamble） |
