@@ -149,15 +149,15 @@ SELFHOST OK
 ```
 $ ./selftest.sh            # 用 boot2
 $ ./selftest.sh ./boot3.exe  # 用自举产物
-自举回归（boot2.exe）：OK 16 / FAIL 0 / SKIP 0
+自举回归（boot2.exe）：OK 17 / FAIL 0 / SKIP 0
 ```
 
-当前 16 份：`array_param`、`struct_value_return`、`struct_array_param`、`free_heap`、
+当前 17 份：`array_param`、`struct_value_return`、`struct_array_param`、`free_heap`、
 `agg_array_member`、`brace_newline`、`u64_type`、`flow_transfer`、`flow_rebind`、
 `flow_return_recv`、`flow_early_return`、`alias_type`（通用类型别名）、
 `fp_param`、`fp_return`（函数指针作形参/返回值，含链式调用 `pick(0)(10)` 与嵌套返回——ncc 连此都无法解析）、
-`fp_member`（函数指针作结构体成员，修复此前的静默错码），以及 `multivar_flow`（多变量声明初值登记所有权 + malloc 初始化出码）。
-在 ncc v0.2.3 下，boot2 / boot3 / boot4 三个编译器均 `OK 16 / FAIL 0`。其中 `array_param` 等曾暴露真实缺陷——
+`fp_member`（函数指针作结构体成员）、`fp_voidret`（fp 的 void 返回映射为指针），以及 `multivar_flow`（多变量声明初值登记所有权 + malloc 初始化出码）。
+在 ncc v0.2.3 下，boot2 / boot3 / boot4 三个编译器均 `OK 17 / FAIL 0`。其中 `array_param` 等曾暴露真实缺陷——
 `emit_protos()` 生成原型时丢掉数组后缀，定义处是 `int32_t a[]`、原型是 `int32_t`，
 tcc 报 `incompatible types for redefinition`，且**编译器本身不报错**（静默产出不可编译的 C）。
 修法是原型侧把 `pd > 0` 的类型衰减成 `T*`。

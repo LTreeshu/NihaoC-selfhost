@@ -7,7 +7,7 @@
 
 - 参照：ncc **v0.2.3**（`NihaoC/ncc` 经 xmake 构建）。
 - 自举链：boot2 → boot3 → boot4 达 **byte-exact FIXPOINT**（b3.c ≡ b4.c）。
-- 门禁：pos **73/73**、err **36/36**、selftest **16/16**、LINKTEST **OK**、ASan **0 内存错误**。
+- 门禁：pos **73/73**、err **36/36**、selftest **17/17**、LINKTEST **OK**、ASan **0 内存错误**。
 - 方言版本：selfhost-grammar **0.2**。
 
 ## 2. 与上游 BNF 的差异登记
@@ -114,6 +114,12 @@ boot2 把 `link "NAME" [as] alias` 出成产物的 `#pragma comment(lib, "NAME")
 1. **模块类型不持久**：`use_module` 内联模块后回滚 `gnt`/`gn` 符号表 → 模块里定义的 `Allocator` 类型/`allocate` 等对主源不可见，`a Allocator` 退化成 `a;Allocator;`。要真正做 NihaoC stdlib，需先让内联模块的类型/符号登记持久化（这本身是 FIXPOINT 敏感的模块系统改动）。
 2. **fp 的 `void` 返回映射**：`void(i32) void`（指向返回指针的函数）在 `emit_fnptr_decl` 里出成裸 `void`，与 `flow`/形参路径的 `void*` 不一致，赋值/调用类型不匹配。
 建议：#5 需独立一轮，先修模块系统持久化 + fp void 返回映射，再动 boot.nc 的 40 处 malloc（含启动大缓冲），全程验 FIXPOINT。
+
+### 2026-11-30 · 修复 fp 的 void 返回映射（#5 前置 / 真实 bug）
+
+`emit_fnptr_decl` 里 fp 的返回类型处理有缺陷：`void(i32) void`（指向"返回指针的函数"）被出成裸 `void (*f)(int32_t)`，而 NihaoC 的 `void` 是通用指针类型，应为 `void* (*f)(int32_t)`。结果 `f void(i32) void = buf`（buf 返回 void*）报 incompatible + `void* p = f(1)` 报 "cannot cast from/to void"。
+修复：区分"显式 void 返回"（→ `void*`）与"无返回类型 token"（→ C `void`）——用 `hasret = code_of(gi) > 0` 判定，仅在有返回类型 token 时才 adv，避免误吞后续 `,`/`)`。修复后 `void* (*f)(int32_t)` 正确，运行得 99 无警告。
+验证：pos 73 / err 36 / selftest **17**（boot2/3/4 全 17/0，新增 `tests/fp_voidret.nc`）/ **FIXPOINT OK** / ASan 0。boot.nc 不用 fp-void-返回 → 不动点保持。
 
 ## 4. 变更记录
 

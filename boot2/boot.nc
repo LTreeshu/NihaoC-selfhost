@@ -2417,10 +2417,12 @@ func emit_fnptr_decl(nameTok i32, retc i32, vis i32) {
     else if is_kw("static") == 1 { rv = 3 adv() }
     else if is_kw("var") == 1 { rv = 4 adv() }
     rc i32 = code_of(gi)
-    if rc == 0 { rc = 12 }
-    if rc > 0 { adv() }
+    hasret i32 = 0
+    if rc > 0 { hasret = 1 adv() }
+    if hasret == 0 { rc = 12 }
     if rc == 12 {
-        if rv > 0 { eo("void* ") } else { eo("void ") }
+        /* 显式 void 返回 = 指针类型 → void*；无返回类型 token → C void */
+        if hasret == 1 || rv > 0 { eo("void* ") } else { eo("void ") }
     } else if rc == 11 { eo("char* ") }
     else if rc == 10 { eo("char ") }
     else {
