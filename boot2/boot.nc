@@ -4382,6 +4382,33 @@ func emit_multi_decl(vis i32) {
             }
         }
         si4 i32 = sym_add(nt, c, d, 0, vis)
+        /* 多变量声明初值登记所有权（§11.1）：void* 项的初值以 malloc( 开头
+           或为 flow 返回值调用 → 状态 3，块/函数退出自动 free。 */
+        if c == 12 {
+            if vis != 1 {
+                if gmd_s(k) != gmd_e(k) {
+                    imflag i32 = 0
+                    if txt_eq(gmd_s(k), "malloc") == 1 {
+                        if tk_kind(gmd_s(k) + 1) == 6 {
+                            if txt_eq(gmd_s(k) + 1, "(") == 1 { imflag = 1 }
+                        }
+                    }
+                    if imflag == 0 {
+                        if tk_kind(gmd_s(k)) == 1 {
+                            if tk_kind(gmd_s(k) + 1) == 6 {
+                                if txt_eq(gmd_s(k) + 1, "(") == 1 {
+                                    if fn_ret_vis(gmd_s(k)) == 2 { imflag = 1 }
+                                }
+                            }
+                        }
+                    }
+                    if imflag == 1 {
+                        stm void = gstate
+                        stm.(i32[512])[si4] = 3
+                    }
+                }
+            }
+        }
         if c == 10 {
             if d > 0 {
                 if fe == 1 { gdims_set(si4, 100 + d) }
@@ -4426,12 +4453,25 @@ func emit_multi_decl(vis i32) {
                     }
                 }
             }
-            p2 i32 = gmd_s(k)
-            while p2 < gmd_e(k) {
-                etk(p2)
-                ec(32)
-                p2 = p2 + 1
+            gisav i32 = gi
+            domalloc i32 = 0
+            if txt_eq(gmd_s(k), "malloc") == 1 {
+                if tk_kind(gmd_s(k) + 1) == 6 {
+                    if txt_eq(gmd_s(k) + 1, "(") == 1 { domalloc = 1 }
+                }
             }
+            if domalloc == 1 {
+                gi = gmd_s(k)
+                emit_malloc()
+            } else {
+                p2 i32 = gmd_s(k)
+                while p2 < gmd_e(k) {
+                    etk(p2)
+                    ec(32)
+                    p2 = p2 + 1
+                }
+            }
+            gi = gisav
         } else {
             espace() ec(61) espace() ec(48)
         }

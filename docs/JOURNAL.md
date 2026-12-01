@@ -7,7 +7,7 @@
 
 - 参照：ncc **v0.2.3**（`NihaoC/ncc` 经 xmake 构建）。
 - 自举链：boot2 → boot3 → boot4 达 **byte-exact FIXPOINT**（b3.c ≡ b4.c）。
-- 门禁：pos **73/73**、err **36/36**、selftest **15/15**、LINKTEST **OK**、ASan **0 内存错误**。
+- 门禁：pos **73/73**、err **36/36**、selftest **16/16**、LINKTEST **OK**、ASan **0 内存错误**。
 - 方言版本：selfhost-grammar **0.2**。
 
 ## 2. 与上游 BNF 的差异登记
@@ -100,6 +100,20 @@ boot2 把 `link "NAME" [as] alias` 出成产物的 `#pragma comment(lib, "NAME")
 `emit_type_def` 的字段解析与形参同源缺陷：字段 `run void(i32) i32` 只吃 `void`、遇 `(` 时 `skip_dims()` 返回 0，导致 fp 的 `(...)ret` 内部 token 泄漏成多余字段——`Box struct { run void(i32) i32 }` 被静默出成 `typedef struct {void* run; int64_t i32; int64_t i32; ...}`（且 tcc 直接报错）。这是"出码但不可编译"的静默 bug。
 修复：字段类型 token 后紧跟 `(` → 前瞻求 fp 返回码，输出 `RET (*name)(args)`、`mem_add(...,fpr,1,...)` 登记为指针成员，并消费 fp 的返回类型 token。修复后 `b.run=twice; b.run(20)` 正确出 `typedef struct {int32_t (*run)(int32_t);}` 并运行得 40。这也是 #5（`Allocator struct { alloc fp; free fp }`）的前置能力。
 验证：pos 73 / err 36 / selftest **15**（boot2/3/4 全 15/0，新增 `tests/fp_member.nc`）/ **FIXPOINT OK** / ASan 0。
+
+### 2026-11-30 · 闭合内存管理边界：多变量声明初值登记所有权（#1）+ 修多变量 malloc 初始化出码
+
+`emit_multi_decl` 两处缺陷：
+1. **所有权不登记**：`var {a=malloc(i8[8]), b=malloc(i8[8]), c=mk()} void` 里 a/b/c 退出时不 `free`（此前只单变量登记）→ 泄漏。修复：每个 `void*` 项的初值以 `malloc(` 开头或为 flow 返回值调用 → 置 `gstate[si4]=3`，块/函数退出自动 free。
+2. **malloc 初始化出无效 C**：多变量初值原本按 token 原样回放，`malloc(i8[8])` 出成 `malloc(i8[8])`（`i8` 未声明，tcc 报错）。修复：初值以 `malloc(` 开头时临时把 `gi` 指向该项初值、走 `emit_malloc()`（出 `malloc((8) * sizeof(int8_t))`），否则原样回放。
+验证：pos 73 / err 36 / selftest **16**（boot2/3/4 全 16/0，新增 `tests/multivar_flow.nc`）/ **FIXPOINT OK** / ASan 0。
+
+### 2026-11-30 · #5「malloc 全走 stdlib」评估：受阻于模块系统（暂缓，未提交半成品）
+
+按方案先建 stdlib 地基（`stdlib/alloc.nc` + `use std` 内联 + `__nihao_sys_alloc/free` 运行时），实测暴露两个需先解决的架构问题，故**未把半成品提交**（boot.nc 已回退到验证态）：
+1. **模块类型不持久**：`use_module` 内联模块后回滚 `gnt`/`gn` 符号表 → 模块里定义的 `Allocator` 类型/`allocate` 等对主源不可见，`a Allocator` 退化成 `a;Allocator;`。要真正做 NihaoC stdlib，需先让内联模块的类型/符号登记持久化（这本身是 FIXPOINT 敏感的模块系统改动）。
+2. **fp 的 `void` 返回映射**：`void(i32) void`（指向返回指针的函数）在 `emit_fnptr_decl` 里出成裸 `void`，与 `flow`/形参路径的 `void*` 不一致，赋值/调用类型不匹配。
+建议：#5 需独立一轮，先修模块系统持久化 + fp void 返回映射，再动 boot.nc 的 40 处 malloc（含启动大缓冲），全程验 FIXPOINT。
 
 ## 4. 变更记录
 
