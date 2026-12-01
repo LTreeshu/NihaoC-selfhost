@@ -98,7 +98,7 @@ err 用例：OK 36 / FAIL 0
 字符串/定长数组容量（单变量、多变量、切片三路）、聚合默认值展开上限，以及
 可见性与所有权（`flow/static/const` 转移矩阵、借用冻结、所有权转移后失效、冻结源再转移）。
 
-> 口径说明：ncc 把诊断写 stderr，本编译器目前写 **stdout**（harness 合并两股流比对）；
+> 口径说明：ncc 把诊断写 stderr，本编译器的**自举产物（boot3/boot4，即发布物）同样写 stderr**（boot2 出码时按「错误」前缀把 print 分流到 `fprintf(stderr,…)`；boot2 引导代因 ncc 无 stderr 通道仍写 stdout）。harness 合并两股流比对，判据两代等价；
 > 诊断规则是按语料逐族实现的，**不是** ncc 那份完整实现的等价物（详见下方「已知边界」）。
 
 ### 自编译闭环（`./selfhost.sh`）
@@ -223,7 +223,7 @@ N0 是 NihaoC 的极小子集（`func` / 声明 / 赋值 / `if-else` / `while` /
 
 | 项 | 现状 |
 |---|---|
-| 诊断输出流 | 写 **stdout**（ncc 写 stderr）。原因：boot2 自身由 ncc 编译，而 ncc 只提供 `print`/`puts`，没有 stderr 通道；harness 合并两股流后判据等价 |
+| 诊断输出流 | 自举产物（boot3/boot4）写 **stderr**；boot2 引导代写 stdout。原因：ncc 无 stderr 通道，boot2 出码时按「错误」前缀分流到 `fprintf(stderr,…)`——发布物与 ncc 对齐，引导代属自举一代滞后。harness 合并两股流后判据等价 |
 | 诊断规则深度 | 按语料逐族实现：可见性矩阵是 4 档简化版，所有权只跟 `flow` 源的借用/转移，`m2` 的调用实参检查只对 `const` 实参生效 |
 | 错误恢复 | 出错后按行/括号跳过，不保证只报一条（`err.sh` 只要求命中期望串） |
 | 未覆盖 | 语言层新特性（动态数组增长、切片运行时长度）、ASan 级别的内存安全验证、`ir-riscv64`/`ir-loongarch64` 交叉后端 |

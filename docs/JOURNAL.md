@@ -132,7 +132,17 @@ boot2 把 `link "NAME" [as] alias` 出成产物的 `#pragma comment(lib, "NAME")
 验证：pos 73 / err 36 / selftest **18**（boot2/3/4 全 18/0，新增 `tests/alloc_remap.nc`）/ **FIXPOINT OK** / ASan 0（remap 程序 clang ASan 无内存错误）。
 遗留：纯 NihaoC 形式的 `Allocator` 类型 + `use std` 仍待模块系统持久化重构（#5-B）。
 
+### 2026-11-30 · #2 stderr 通道（引导安全实现）+ #3 alias 性能（实测 47×）
+
+**#2 stderr**：ncc（自举参照编译器）没有 stderr 通道，boot.nc 不能直接调用（`stderr` 是数据符号，ncc 只对外部**函数**自动外链；新增 `eprint` 内建则需改 ncc——不动用户脏树，放弃）。引导安全落法：boot.nc 源码保持 `print("错误…")` 不变，**boot2 的 `emit_print` 在出码时分流**——格式串以「错误」开头（UTF-8 E9 94 99，`byte_eq` 判定，字面量 token 含引号故偏移 +1..+3）→ 产物出 `fprintf(stderr, …)`。效果：自举产物（boot3/boot4，即发布物）诊断走 stderr，与 ncc 对齐；boot2 本体（ncc 编的引导代）仍 stdout——自举一代滞后，属结构性。err.sh 合并 `2>&1` 判据不变，pos 语料无以「错误」开头的期望输出（已核），不抢用户 stdout。
+
+**#3 alias 性能**：此前判断"过早优化"是**错的**——实测 `alias_resolve` 每次 code_of 兜底全令牌流扫描，boot.nc（几千个 fallback）编译 **19.2s**，绕过扫描仅 **0.44s**（占 97%）。修复（零新增全局）：`alias_precache()` 一次性预登记源内全部别名到 `gtn/gtk2`（gtk2≥100 为别名条目，值−100=目标码；`agg_find` 跳过 ≥100），`alias_resolve` 先 O(gnt) 查表；末尾登记**哨兵**（名字 token=gntk−1，真实别名名必 ≤gntk−3，gtk2=100 与真实条目 ≥101 双重不撞）——预扫后未命中即确定不存在，跳过扫描。踩坑两次：① 预扫曾放在 `pre_aggs` 之前，聚合表未登记导致 alias→struct 解析为 0 被哨兵锁死（selftest alias_type FAIL）→ 移到其后；② 测量期一次 `git checkout` 把未提交的 #2 一并回退，靠 b3.c 计数 grep 才逮住——已重补并全量复验。
+结果：boot.nc 编译 **19.2s → 0.41s（47×）**；selfhost 全程同步大幅提速。
+验证：pos 73 / err 36 / selftest **18**（boot2/3/4 全 18/0）/ LINKTEST OK / **FIXPOINT OK** / 产物 b3.c 含 11 处 `fprintf(stderr, "错误…`、boot3 诊断实测走 stderr。
+
 ## 4. 变更记录
+
+- **selfhost-grammar 0.4（2026-11-30）**：#2 产物诊断流改走 stderr（boot.nc 保持 print，boot2 出码按「错误」前缀分流）；#3 别名解析惰性缓存+预扫+哨兵（boot.nc 编译 47×）。
 
 - **selfhost-grammar 0.3（2026-11-29）**：实现函数指针作形参/返回值（定义+原型两路，含链式调用与嵌套返回），消除静默错码；boot2 在函数指针可用性上超出 ncc。
 - **selfhost-grammar 0.2（2026-11-29）**：实现 `link` 完整语法（出 `#pragma comment(lib,…)`，tcc 链接，`linktest.sh` 端到端回归）；从"待补齐"移出。
@@ -151,3 +161,4 @@ boot2 把 `link "NAME" [as] alias` 出成产物的 `#pragma comment(lib, "NAME")
 | `v0.2.9-selfhost` | 实现 `link` 完整语法 |
 | `v0.3.0-selfhost` | 函数指针作形参/返回值（含链式调用、嵌套返回），超出 ncc |
 | `v0.3.1-selfhost` | #5-A：malloc/free 全走可重映射 stdlib 分配器（C-preamble） |
+| `v0.3.2-selfhost` | #2 产物诊断走 stderr + #3 别名预扫缓存（编译 47×） |
