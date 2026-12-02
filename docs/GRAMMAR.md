@@ -134,6 +134,7 @@ cooking {
   - 解引用 `.()` / `.(T)` / `.(T[N])`（按符号表推断指向类型；带可见性检查，`.(T)` 另做编译期宽度越界检查）。
 - **赋值/复合赋值**：`=` `+= -= *= /= %= &= |= ^= <<= >>=`。
 - **三元**：`cond ? a : b`。
+- **if 表达式**：`if cond { e1 } else { e2 }` 可作为值，出码 `(cond ? (e1) : (e2))`；支持 `else if` 链（嵌套三元）；**必须有 else**，分支须为单表达式，否则诊断。语句形态的 if 不受限（多语句块）。
 - **聚合初值**：位置式 `{3, 4}`、指定式 `{ .port = 8080 }`、混写；数组/多维嵌套花括号。
 - **隐式声明**（语句位置 `x = rhs`，同时完成声明）：字面量取字面量类型、`&x` 取指向 x 的指针、`a[lo..hi]` 取元素指针并记长度、`obj.member` 取成员类型、`f(...)` 取被调返回类型。
 
@@ -170,7 +171,7 @@ print("%d\n", visof(p))
 
 ## 6. 语句
 
-`if / else if / else`、`while`、`do <expr> <block>`（条件在块**外先**求值，非 C 的 do-while，`do` 内不支持 `is`）、`for <init>; <cond>; <step> <block>`（init 可声明、step 任意表达式）、`switch/case/default`（各 case 不向下穿透，自动补 `break`）、`break`、`continue`、`goto 标签` / `标签:`（函数内唯一，前后定义均可）、`return [expr]`（含 `return {a,b}` 复合返回）、块语句、表达式语句、空语句。
+`if / else if / else`、`while`（if/while 条件为**普通表达式，解析到 `{` 为止**，无定界括号——源码中的 `( )` 按分组括号处理，`if (a + b) * 3 > 10 { }` 合法）、`do <expr> <block>`（条件在块**外先**求值，非 C 的 do-while，`do` 内不支持 `is`）、`for <init>; <cond>; <step> <block>`（init 可声明、step 任意表达式）、`switch/case/default`（各 case 不向下穿透，自动补 `break`）、`break`、`continue`、`goto 标签` / `标签:`（函数内唯一，前后定义均可）、`return [expr]`（含 `return {a,b}` 复合返回）、块语句、表达式语句、空语句。
 
 ```
 if v > 0 { puts("pos") } else if v < 0 { puts("neg") } else { puts("zero") }

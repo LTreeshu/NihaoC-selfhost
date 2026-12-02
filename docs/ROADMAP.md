@@ -55,4 +55,4 @@
 ### 内存/分配器进度
 
 - **#5-A（已完成 2026-11-30）**：malloc/free 全走可重映射的 stdlib 分配器层（C-preamble：`__nihao_allocate/release/set_allocator`，默认 C malloc/free）。`tests/alloc_remap.nc` 锁重映射行为。
-- **#5-B（已完成 2026-12-02）**：`use_module` 改令牌流拼接 + `expand_uses` 预扫展开 → 模块类型/符号持久可见；`stdlib/alloc.nc`+`std.nc` 提供 `Allocator` 类型化门面（`use std`）。附带修复：`release` 注销、fp hasret 五站点。遗留：**emit_if 括号条件潜伏缺陷**（条件以 `(` 开头再接运算符会错位；已在新代码规避，本体待修）。
+- **#5-B（已完成 2026-12-02）**：`use_module` 改令牌流拼接 + `expand_uses` 预扫展开 → 模块类型/符号持久可见；`stdlib/alloc.nc`+`std.nc` 提供 `Allocator` 类型化门面（`use std`）。附带修复：`release` 注销、fp hasret 五站点。**emit_if 括号条件缺陷已根治（2026-12-02）**：按用户指定改为无定界括号方案（条件解析到 `{` 为止），并顺带支持 if 表达式。

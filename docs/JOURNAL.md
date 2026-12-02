@@ -7,7 +7,7 @@
 
 - 参照：ncc **v0.2.3**（`NihaoC/ncc` 经 xmake 构建）。
 - 自举链：boot2 → boot3 → boot4 达 **byte-exact FIXPOINT**（b3.c ≡ b4.c）。
-- 门禁：pos **73/73**、err **36/36**、selftest **19/19**、LINKTEST **OK**、ASan **0 内存错误**。
+- 门禁：pos **73/73**、err **36/36**、selftest **21/21**、LINKTEST **OK**、ASan **0 内存错误**。
 - 方言版本：selfhost-grammar **0.2**。
 
 ## 2. 与上游 BNF 的差异登记
@@ -154,8 +154,19 @@ boot2 把 `link "NAME" [as] alias` 出成产物的 `#pragma comment(lib, "NAME")
 
 验证：pos 73 / err 36 / selftest **19**（boot2/3/4 全 19/0，新增 `tests/nihao_stdlib.nc`）/ LINKTEST OK / **FIXPOINT OK** / boot.nc 编译保持 375ms / stderr 路由不受影响。
 
+### 2026-12-02 · if/while 无定界括号方案 + if 表达式（用户指定语法方向）
+
+按用户决策：if/while 条件**不再消费定界括号**——`emit_if`/`emit_while` 去掉 `need_p("(")`/`eat_rparen()`，条件即普通表达式，由表达式层自然解析到 `{` 为止（源码 `( )` 一律按分组括号）。根治 #5-B 记录的 emit_if 括号条件缺陷：`if (a + b) * 3 + 2 > 10 { }` 此前被截断成 `if (a + b) { *3 + 2 > 10;...`。
+
+新增 **if 表达式**：`a = if cond { e1 } else { e2 }` → 出码 `(cond ? (e1) : (e2))`（三元式，可移植；曾实测 `({...})` 语句表达式可行，但三元更简）；支持 `else if` 链（嵌套三元）；要求 else 与单表达式分支，否则诊断。`expr_primary` 派发 `if` → `emit_ifexpr`。
+
+排查记录：① `emit_while` 首轮只删 `eat_rparen` 漏删 `need_p("(")` → 条件仍截断（`while (a+b)*3 > n` 生成 `__is1 = (a + b); { 0 * 3 > n;...`），补删后修复；② 两个测试程序自身死循环（条件恒真）导致工具超时与巨量输出——循环用例必须先写收敛条件。
+
+验证：pos 73 / err 36 / selftest **21**（boot2/3/4 全 21/0，新增 `tests/paren_cond.nc`、`tests/if_expr.nc`）/ LINKTEST OK / **FIXPOINT OK**（b3.c≡b4.c）。
+
 ## 4. 变更记录
 
+- **selfhost-grammar 0.6（2026-12-02）**：if/while 无定界括号（根治 emit_if 括号条件缺陷）+ if 表达式（三元出码，支持 else if 链）。
 - **selfhost-grammar 0.5（2026-12-02）**：#5-B 模块系统令牌流拼接 + `use std` 纯 NihaoC stdlib（alloc.nc）；修 release 注销、fp hasret 五站点；记录 emit_if 括号条件潜伏缺陷。
 
 - **selfhost-grammar 0.4（2026-11-30）**：#2 产物诊断流改走 stderr（boot.nc 保持 print，boot2 出码按「错误」前缀分流）；#3 别名解析惰性缓存+预扫+哨兵（boot.nc 编译 47×）。
@@ -179,3 +190,4 @@ boot2 把 `link "NAME" [as] alias` 出成产物的 `#pragma comment(lib, "NAME")
 | `v0.3.1-selfhost` | #5-A：malloc/free 全走可重映射 stdlib 分配器（C-preamble） |
 | `v0.3.2-selfhost` | #2 产物诊断走 stderr + #3 别名预扫缓存（编译 47×） |
 | `v0.3.3-selfhost` | #5-B 模块令牌流拼接 + 纯 NihaoC stdlib（use std / Allocator / set_allocator） |
+| `v0.3.4-selfhost` | if/while 无定界括号 + if 表达式（`a = if c {e1} else {e2}`） |

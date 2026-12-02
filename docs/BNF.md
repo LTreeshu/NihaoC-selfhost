@@ -86,6 +86,7 @@
 <assignment-expr> ::= <conditional-expr> | <unary-expr> <assign-op> <assignment-expr>
 <assign-op>       ::= "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>="
 <conditional-expr>::= <logical-or-expr> [ "?" <expr> ":" <expr> ]
+                    | "if" <expr> "{" <expr> "}" "else" ( <conditional-expr> | "{" <expr> "}" )   (* if 表达式：要求 else，分支单表达式 *)
 <logical-or-expr> ::= <logical-and-expr> { "||" <logical-and-expr> }
 <logical-and-expr>::= <bitwise-or-expr> { "&&" <bitwise-or-expr> }
 <bitwise-or-expr> ::= <bitwise-xor-expr> { "|" <bitwise-xor-expr> }
@@ -126,7 +127,7 @@
 <statement>   ::= <var-decl> | <assign-stmt> | <if-stmt> | <switch-stmt> | <loop-stmt>
                 | <return-stmt> | <break-stmt> | <continue-stmt> | <goto-stmt>
                 | <label-def> | <block-stmt> | <expr-stmt> | <empty-stmt>
-<if-stmt>     ::= "if" <expr> <block-stmt> [ "else" ( <if-stmt> | <block-stmt> ) ]
+<if-stmt>     ::= "if" <expr> <block-stmt> [ "else" ( <if-stmt> | <block-stmt> ) ]   (* 条件解析到 { 为止，无定界括号 *)
 <switch-stmt> ::= "switch" "(" <expr> ")" "{" { "case" <expr> ":" { <statement> } }
                                   [ "default" ":" { <statement> } ] "}"   (* 不向下穿透 *)
 <loop-stmt>   ::= <for-stmt> | <while-stmt> | <do-stmt>

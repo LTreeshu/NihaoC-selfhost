@@ -1716,6 +1716,7 @@ func expr_primary() {
             }
         }
         if txt_eq(gi, "print") == 1 { emit_print() return }
+        if is_kw("if") == 1 { emit_ifexpr() return }
         if txt_eq(gi, "structof") == 1 { emit_ownerof(1) return }
         if txt_eq(gi, "holdof") == 1 { emit_ownerof(2) return }
         if txt_eq(gi, "unionof") == 1 { emit_ownerof(3) return }
@@ -3071,14 +3072,14 @@ func eat_rparen() {
 }
 
 func emit_if() {
+    /* 无定界括号方案：条件就是普通表达式，自然解析到 { 为止；
+       源码里的 ( ) 按分组括号由表达式层处理，不再被当作 if 的定界符。 */
     eo("if")
     espace()
     adv()
     skip_nl()
-    need_p("(")
     ec(40)
     expr_assign()
-    eat_rparen()
     ec(41)
     espace()
     skip_nl()
@@ -3096,18 +3097,52 @@ func emit_if() {
     }
 }
 
+/* if 表达式：if c {e1} else {e2} → (c ? (e1) : (e2))；支持 else if 链。
+   分支要求单表达式；缺 else 或形态不符 → 诊断。 */
+func emit_ifexpr() {
+    adv()
+    skip_nl()
+    ec(40)
+    expr_assign()
+    skip_nl()
+    need_p("{")
+    espace() ec(63) espace() ec(40)
+    expr_assign()
+    skip_nl()
+    need_p("}")
+    ec(41)
+    skip_nl()
+    if is_kw("else") == 0 {
+        emsg("if-expression requires an else branch")
+        ec(41)
+        return
+    }
+    adv()
+    skip_nl()
+    espace() ec(58) espace()
+    if is_kw("if") == 1 {
+        emit_ifexpr()
+    } else {
+        need_p("{")
+        ec(40)
+        expr_assign()
+        skip_nl()
+        need_p("}")
+        ec(41)
+    }
+    ec(41)
+}
+
 /* while → while (1) { T __isN = (cond); if (!__isN) break; ... }，支持 is 模式 */
 func emit_while() {
     adv()
     skip_nl()
-    need_p("(")
     gseq = gseq + 1
     isv i32 = gseq
     eo("while (1) { int64_t __is")
     enum_i(isv)
     eo(" = (")
     expr_assign()
-    eat_rparen()
     eo("); if (!__is")
     enum_i(isv)
     eo(") break; ")
